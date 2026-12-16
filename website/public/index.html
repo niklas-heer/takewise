@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Takewise · Record voiceover to picture on Mac</title>
+    <meta
+      name="description"
+      content="A Mac app for recording voiceover over a finished video. Read from a synced teleprompter, catch mistakes while you are at the mic, and export one synced track."
+    />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0e0e11" />
+    <link rel="canonical" href="https://takewise.nheer.io/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://takewise.nheer.io/" />
+    <meta property="og:title" content="Takewise · Record voiceover to picture on Mac" />
+    <meta
+      property="og:description"
+      content="Read from a synced teleprompter, catch missed words locally while you are still at the mic, and export one synced narration track."
+    />
+    <meta property="og:image" content="https://takewise.nheer.io/images/social-preview.png" />
+    <meta
+      property="og:image:alt"
+      content="Takewise recording window with space station video above a synced teleprompter and checked takes on the right."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" href="/images/icon.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" type="module"></script>
+  </head>
+  <body data-version="{{version}}">
+    <a class="skip" href="#main">Skip to content</a>
+
+    <header class="site-header wrap">
+      <a class="brand" href="/">
+        <img src="/images/icon.png" alt="" width="36" height="36" />
+        <span>Takewise</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#demo">Demo</a>
+        <a href="#video">Video</a>
+        <a href="https://github.com/niklas-heer/takewise" data-count="github">GitHub</a>
+        <a href="https://nheer.io/?v=1">More projects</a>
+        <a class="button small" href="#install">Install</a>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero wrap" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <p class="eyebrow">macOS 14+ · Apple Silicon · local checks · MIT</p>
+          <h1 id="hero-title">Record voiceover to picture. Catch mistakes at the mic.</h1>
+          <p class="lead">
+            Takewise pairs your finished video with a timed teleprompter, checks
+            every take locally on your Mac, and exports one synced narration track.
+          </p>
+        </div>
+        <div class="hero-actions">
+          <a class="button" href="#install">Install Takewise {{version}}</a>
+          <a class="button ghost" href="https://youtu.be/6kujiHjqDhg" data-count="video">Watch 0:59 video</a>
+        </div>
+      </section>
+
+      <section id="demo" class="demo-section wrap" aria-labelledby="demo-title">
+        <h2 id="demo-title" class="sr">Interactive voiceover demo</h2>
+
+        <ol class="steps" aria-label="Demo steps">
+          <li data-step="play">
+            <button type="button" id="step-play-btn">1. Play Take 1</button>
+          </li>
+          <li data-step="compare">
+            <button type="button" id="step-compare-btn">2. Compare Take 2</button>
+          </li>
+          <li data-step="keep">
+            <button type="button" id="step-keep-btn">3. Pick the keeper</button>
+          </li>
+        </ol>
+
+        <div
+          id="studio"
+          class="studio"
+          tabindex="0"
+          role="region"
+          aria-label="Takewise interactive demo window"
+          aria-describedby="studio-keys"
+        >
+          <div class="titlebar">
+            <span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="titlebar-name">earth.takewise</span>
+            <span class="titlebar-tag">Prerecorded sample · no microphone</span>
+          </div>
+
+          <div class="studio-grid">
+            <div class="booth-main">
+              <div class="viewport">
+                <video
+                  id="clip"
+                  playsinline
+                  muted
+                  preload="metadata"
+                  poster="/media/capsule-poster.jpg"
+                  width="960"
+                  height="540"
+                >
+                  <source src="/media/capsule.webm" type="video/webm" />
+                  <source src="/media/capsule.mp4" type="video/mp4" />
+                  <track id="caption-track" kind="captions" src="/media/take-1.vtt" srclang="en" label="English" />
+                </video>
+                <audio id="voice" preload="metadata"></audio>
+
+                <span id="stage-pill" class="stage-pill">SAMPLE · TAKE 1</span>
+                <span class="slot-tag">slot 0:25.0 to 0:29.1</span>
+                <span id="count-in" class="count-in" aria-live="off" hidden>3</span>
+                <button type="button" id="play-overlay" class="play-overlay" aria-label="Play sample take">
+                  <span class="play-triangle" aria-hidden="true">▶</span>
+                </button>
+                <p id="captions" class="captions" aria-live="off" hidden></p>
+              </div>
+
+              <div class="transport">
+                <span id="timecode" class="timecode">0:22.0</span>
+                <div class="slot-track">
+                  <div class="slot-window" aria-hidden="true">
+                    <div id="slot-fill" class="slot-fill"></div>
+                  </div>
+                  <input
+                    id="scrubber"
+                    class="scrubber"
+                    type="range"
+                    min="0"
+                    max="8.2"
+                    step="0.05"
+                    value="0"
+                    aria-label="Clip playback position in seconds"
+                  />
+                </div>
+                <span class="slot-meta">slot 4.1 s</span>
+                <div class="meter" aria-hidden="true" title="Sample voice level">
+                  <span id="meter-fill" class="meter-fill"></span>
+                </div>
+              </div>
+
+              <div class="prompter" aria-label="Synced teleprompter">
+                <p id="prompter-line" class="prompter-line">
+                  A capsule waits at its port, ready to bring the crew home.
+                </p>
+                <p id="missing-callout" class="missing-callout" hidden>
+                  Takewise check: missing “home” (speech stopped after “crew.”)
+                </p>
+                <p class="prompter-note">Calm. Let it land on “home”.</p>
+                <p class="prompter-next">next: From up here, a storm is something you look down on.</p>
+              </div>
+            </div>
+
+            <div class="sidebar" role="group" aria-label="Script lines and takes">
+              <div class="lines-panel">
+                <h3 class="panel-heading">lines</h3>
+                <ul id="lines-list" class="lines-list"></ul>
+              </div>
+
+              <div class="takes-panel">
+                <h3 class="panel-heading">takes of capsule</h3>
+                <div id="takes-list" class="takes-list" role="group" aria-label="Sample takes of capsule"></div>
+              </div>
+
+              <div class="verdict-panel" aria-live="polite">
+                <p class="panel-heading">prerecorded check result (whisper.cpp)</p>
+                <div class="verdict-head">
+                  <span id="verdict-badge" class="verdict-pill retake">retake</span>
+                  <span id="verdict-reason" class="verdict-reason">missing “home”</span>
+                </div>
+                <p id="verdict-summary" class="verdict-summary"></p>
+                <p id="verdict-detail" class="verdict-detail"></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="controls" role="group" aria-label="Demo controls">
+            <button type="button" id="play-btn" class="ctrl primary">Play Take 1</button>
+            <button type="button" id="compare-btn" class="ctrl">Switch to Take 2</button>
+            <button type="button" id="choose-btn" class="ctrl">Choose Take 1</button>
+            <button type="button" id="cc-btn" class="ctrl subtle" aria-pressed="true">CC on</button>
+            <button type="button" id="mute-btn" class="ctrl subtle" aria-pressed="false">Sound on</button>
+            <button type="button" id="reset-btn" class="ctrl subtle">Start over</button>
+          </div>
+
+          <p id="studio-keys" class="keystrip">
+            <kbd>Space</kbd> or <kbd>P</kbd> play · <kbd>←</kbd>/<kbd>→</kbd> or <kbd>1</kbd>/<kbd>2</kbd> compare takes ·
+            <kbd>Enter</kbd> choose · <kbd>C</kbd> captions · <kbd>M</kbd> mute
+          </p>
+        </div>
+
+        <noscript>
+          <p class="noscript-note">
+            The interactive player needs JavaScript. Watch the 59-second walkthrough video below to see Takewise in action.
+          </p>
+        </noscript>
+
+        <div class="demo-footer">
+          <p id="status" class="status" role="status">
+            Press Play or Space to watch the ISS clip with Take 1, hear the missed word, then switch to Take 2 and choose the keeper.
+          </p>
+
+          <div class="export-strip" aria-label="Export timeline preview">
+            <div class="export-bar">
+              <span class="export-seg done">orbit</span>
+              <span class="export-seg done">coast</span>
+              <span id="export-capsule" class="export-seg pending">capsule · unchosen</span>
+              <span class="export-seg muted">storm</span>
+              <span class="export-seg done">ocean</span>
+              <span class="export-seg done">desert</span>
+            </div>
+            <p id="export-note" class="export-note">
+              Choose a take to place capsule at 0:25.0 in export/narration.wav.
+            </p>
+          </div>
+
+          <p class="honest-note">
+            Prerecorded demo. No microphone, upload or user media is used. Video clip: NASA public-domain
+            “Earth Views from the International Space Station”. Sample takes: macOS <code>say</code>,
+            pre-checked by Takewise with local <code>whisper.cpp</code>.
+          </p>
+        </div>
+      </section>
+
+      <section id="video" class="band wrap video-band" aria-labelledby="video-title">
+        <a class="poster" href="https://youtu.be/6kujiHjqDhg" data-count="video">
+          <img
+            src="/images/video.webp"
+            alt="Video thumbnail showing Takewise recording a line on the left and checked retake, listen and keep rows on the right."
+            width="1280"
+            height="720"
+            loading="lazy"
+          />
+          <span class="poster-cta">Watch on YouTube · 0:59</span>
+        </a>
+        <div class="video-copy">
+          <h2 id="video-title">Watch the 59-second walkthrough</h2>
+          <p>
+            See a full session in the real Mac app: a 3-2-1 count-in over the picture,
+            live pace highlighting, instant local verdicts, and one synced WAV file ready for your editor.
+          </p>
+          <p>
+            No video embed loads on this page. Clicking the preview opens YouTube directly.
+          </p>
+          <a class="text-link" href="https://youtu.be/6kujiHjqDhg" data-count="video">Open video on YouTube</a>
+        </div>
+      </section>
+
+      <section class="band wrap" aria-labelledby="how-title">
+        <h2 id="how-title">How it works</h2>
+        <div class="cards">
+          <article class="card">
+            <h3>1. Time the script</h3>
+            <p>
+              Start a project from your finished cut with <code>takewise init</code>.
+              Each line in <code>script.toml</code> has a start time and a slot over its shot.
+              Press <kbd>M</kbd> during playback to nudge timing in place.
+            </p>
+          </article>
+          <article class="card">
+            <h3>2. Read to picture</h3>
+            <p>
+              Press <kbd>Space</kbd> for a 3-second pre-roll and count-in. Words fill across the slot
+              at an even pace. Press <kbd>Shift+Space</kbd> to read a whole passage in one breath.
+            </p>
+          </article>
+          <article class="card">
+            <h3>3. Catch issues locally</h3>
+            <p>
+              After each take, local <code>whisper.cpp</code> flags missing words, timing overruns,
+              clipping and loud rooms as <code>keep</code>, <code>listen</code> or <code>retake</code>.
+              Takewise flags and ranks, never chooses for you.
+            </p>
+          </article>
+          <article class="card">
+            <h3>4. Export one synced track</h3>
+            <p>
+              <code>takewise export</code> writes one mono WAV or FLAC matching the exact length of
+              your video at −16 LUFS. Drop it at frame 0 in DaVinci Resolve, Final Cut or Premiere.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="band wrap split-band" aria-labelledby="checks-title">
+        <div class="split-copy">
+          <h2 id="checks-title">Check every take before leaving the desk</h2>
+          <p>
+            Takewise transcribes each take without showing the model your script, so it reports
+            what you actually said. Missing or extra words return <code>retake</code>.
+            A possible mishearing such as “dock” for “port” returns <code>listen</code>.
+          </p>
+          <p>
+            Every take stays untouched on disk inside an append-only ledger. Nothing overwrites
+            or deletes a recording.
+          </p>
+        </div>
+        <figure class="shot">
+          <img
+            src="/images/recording.png"
+            alt="Takewise recording window mid-take over ocean clouds with a yellow slot bar, scrolling teleprompter and take list."
+            width="1660"
+            height="1080"
+            loading="lazy"
+          />
+          <figcaption>A long line mid-take: the teleprompter scrolls so the current words stay centered.</figcaption>
+        </figure>
+      </section>
+
+      <section class="band wrap split-band reverse" aria-labelledby="export-title">
+        <div class="split-copy">
+          <h2 id="export-title">One track, lined up to frame zero</h2>
+          <p>
+            The default clean export high-passes each take, reduces room noise using your
+            setup-check room tone, and normalizes speech to −16 LUFS with true peaks below −1 dBTP.
+          </p>
+          <p>
+            Beside <code>narration.wav</code>, Takewise writes <code>export/manifest.json</code> with exact
+            sample offsets and word timings for markers or automation.
+          </p>
+        </div>
+        <figure class="shot">
+          <img
+            src="/images/export.png"
+            alt="Waveform strip of export/narration.wav spanning 60 seconds with six placed takes labeled orbit, coast, capsule, storm, ocean and desert."
+            width="1660"
+            height="620"
+            loading="lazy"
+          />
+          <figcaption>Six chosen takes placed in one 60-second file with silence between shots.</figcaption>
+        </figure>
+      </section>
+
+      <section class="band wrap split-band" aria-labelledby="agent-title">
+        <div class="split-copy">
+          <h2 id="agent-title">Plain files and a CLI for agents</h2>
+          <p>
+            You stay at the microphone. A coding agent can draft <code>script.toml</code>,
+            inspect verdicts with <code>--json</code>, judge takes and run export without touching the UI.
+          </p>
+          <p>
+            Before your first take, press <kbd>C</kbd> in the app to check microphone gain,
+            record room tone and measure headphone latency.
+          </p>
+          <a class="text-link" href="https://github.com/niklas-heer/takewise/blob/main/docs/agents.md" data-count="github">
+            Read the agent guide on GitHub
+          </a>
+        </div>
+        <div class="terminal-card">
+          <pre tabindex="0" aria-label="Example takewise CLI session"><span class="prompt">$</span> takewise status earth.takewise
+earth.takewise · 60.0 s · 6 line(s)
+orbit      1 take(s)  chosen 1 (narrator)  proposed 1  keep
+coast      1 take(s)  chosen 1 (narrator)  proposed 1  keep
+capsule    2 take(s)  chosen 2 (narrator)  proposed 2  keep
+storm      1 take(s)  chosen –             proposed 1  keep
+<span class="prompt">$</span> takewise choose earth.takewise storm 1 --by agent
+Chose storm take 1 (agent)
+<span class="prompt">$</span> takewise export earth.takewise
+Wrote earth.takewise/export/narration.wav: -16.0 LUFS</pre>
+        </div>
+      </section>
+
+      <section id="install" class="band install-band" aria-labelledby="install-title">
+        <div class="wrap">
+          <h2 id="install-title">Install Takewise</h2>
+          <p class="install-lead">
+            Requires Apple Silicon and macOS 14 or later. Signed and notarized.
+            Use wired headphones for clean takes without speaker bleed.
+          </p>
+
+          <div class="install-grid">
+            <div class="install-card">
+              <h3>Homebrew (recommended)</h3>
+              <p>Installs <code>Takewise.app</code>, the <code>takewise</code> command, <code>whisper-cpp</code> and <code>ffmpeg</code>.</p>
+              <div class="command">
+                <pre tabindex="0" aria-label="Homebrew install command">brew install --cask niklas-heer/tap/takewise</pre>
+                <button type="button" data-copy data-count="download">Copy</button>
+              </div>
+              <div class="command">
+                <pre tabindex="0" aria-label="Speech model install command">takewise models install &amp;&amp; takewise doctor</pre>
+                <button type="button" data-copy>Copy</button>
+              </div>
+              <p class="install-note">
+                Downloads the 1.5 GB <code>whisper.cpp</code> speech model once with SHA-256 verification. After that, everything runs offline.
+              </p>
+            </div>
+
+            <div class="install-card">
+              <h3>Direct download</h3>
+              <p>Grab the signed macOS app archive directly from GitHub Releases or build from source with Rust.</p>
+              <div class="download-actions">
+                <a class="button" href="https://github.com/niklas-heer/takewise/releases/latest" data-count="download">
+                  Download Takewise {{version}}
+                </a>
+                <a class="text-link" href="https://github.com/niklas-heer/takewise/releases/tag/v{{version}}" data-count="download">
+                  Release notes for {{version}}
+                </a>
+                <a class="text-link" href="https://github.com/niklas-heer/takewise#from-source" data-count="github">
+                  Build from source on GitHub
+                </a>
+              </div>
+            </div>
+          </div>
+          <p id="copied" class="sr" role="status"></p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer wrap">
+      <nav aria-label="Footer">
+        <span>Built by <a href="https://nheer.com/">Niklas Heer</a></span>
+        <a href="https://github.com/niklas-heer/takewise" data-count="github">GitHub</a>
+        <a href="https://github.com/niklas-heer/takewise/blob/main/LICENSE" data-count="github">MIT license</a>
+        <a href="https://nheer.io/?v=1">More projects</a>
+        <a href="https://nheer.com/imprint/">Imprint</a>
+      </nav>
+      <p class="disclosure">
+        This site keeps daily totals of seven actions: page loads, playing the demo clip,
+        comparing the two takes, picking the keeper, and clicks on download, GitHub and video links.
+        Copying the Homebrew command counts as download. No microphone is used, and nothing else
+        leaves this tab. There are no cookies or visitor IDs, and Do Not Track and Global Privacy
+        Control turn counting off.
+      </p>
+      <p class="attribution">
+        Demo video clip: NASA, “Earth Views from the International Space Station” (public domain).
+      </p>
+    </footer>
+  </body>
+</html>

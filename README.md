@@ -4,11 +4,13 @@
 
 <p align="center"><strong>A Mac app for recording voiceover over a finished film:</strong> read from a teleprompter timed to your cut, catch likely mistakes while you're still at the mic, and bring one synced narration file back into your editor.</p>
 
-<p align="center">macOS 14+ · Apple Silicon · checks run locally · signed and notarized · <a href="LICENSE">MIT</a> · <a href="#install">Install</a></p>
+<p align="center">macOS 14+ · Apple Silicon · checks run locally · signed and notarized · <a href="LICENSE">MIT</a> · <a href="https://takewise.nheer.io/#demo">Try the demo</a> · <a href="#install">Install</a></p>
 
 ![Two takes of the line "A capsule waits at its port, ready to bring the crew home." recorded over a film of the space station. In the first, a 3-2-1 count-in runs over the docked capsule, the words fill at the pace of the line's slot, the take stops, shows "checking…" and comes back "retake, missing home", shown close up. The second take comes back "keep"; Enter chooses it, and the close-up shows its star filled.](docs/images/loop.webp)
 
 <sub>Two takes of one line at twice their speed. The first comes back `retake · missing “home”`, the second `keep`. The hollow star marks the best checked take that isn't a `retake`; Enter chooses a take and fills it. Demo film: NASA's public-domain "Earth Views from the International Space Station"; takes spoken by macOS `say` and checked by Takewise.</sub>
+
+**[Try Takewise in your browser](https://takewise.nheer.io/#demo)**: play the sample clip with synced script highlighting, compare two prerecorded takes and pick the keeper.
 
 **[Watch the 59-second film](https://youtu.be/6kujiHjqDhg)** on YouTube: record voiceover to picture on a Mac, every take checked.
 
