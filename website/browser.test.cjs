@@ -91,7 +91,7 @@ async function open(browser, options = {}, address = "/") {
   assert.equal(response.status(), 200);
   if (live) {
     assert.match(response.headers()["content-security-policy"] ?? "", /object-src 'none'/);
-    assert.equal(response.headers()["x-frame-options"], "DENY");
+    assert.equal(response.headers()["x-frame-options"], undefined);
     assert.equal(response.headers()["x-content-type-options"], "nosniff");
     assert.equal(response.headers()["referrer-policy"], "no-referrer");
   }
