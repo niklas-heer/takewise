@@ -100,7 +100,14 @@ passage_gap_s = 1.0                         # lines closer than this form one pa
 whisper_model = "ggml-large-v3-turbo.bin"   # resolved in the models directory
 language = "en"
 names = ["Knysna", "Montagu"]               # optional: words whisper spells by ear
+
+[pronounce]                                 # optional: how special words are said
+Knysna = "NIZE-nuh"                         # a respelling, read by an English voice
+Schnapsidee = { voice = "de" }              # the word itself, read by that language's voice
+"De Nuy" = { say = "duh NAY", audio = "names/de-nuy.wav" }  # a recording, relative to the project
 ```
+
+A word of `[pronounce]` is found in a line whatever its case and in its possessive, and the longer of two overlapping ones counts. The recording screen shows the current line's words with their respellings under the text, and S speaks them through the project's output: the recording if there is one, else macOS's `say` with a voice of the language (installed voices only, nothing leaves the Mac). They are spoken only on request and never while a take records. The words also count as `[check] names`, and the respelling as one more way they may sound. The table lives in `project.toml` rather than in the script's `note`s because a name comes back in many lines.
 
 `script.toml`:
 
@@ -199,7 +206,7 @@ All local, run after each take and by `takewise check`. Recording and choosing w
   8. Speech less than 30 dB above the take's own pre-roll floor → `listen` (`background-noise`, "background noise only 24 dB below your voice"); skipped when the pre-roll is digital silence (a gated interface). See "Noise per take".
   9. Otherwise → `keep`.
   Thresholds are tuned on real takes (the Kindred narration recorded on 2026-11-22), not only on synthetic `say` fixtures.
-- **Re-checks:** when only a line's slot moved since a take's check (the same text), checking it again recomputes the verdict from that check's words and a fresh energy analysis, without running whisper; the sound finding of rule 7 carries over. The `checked` event's `checker` names the whisper model and how the audio is prepared before transcription (`pre=hp60+norm` since milestone 4b; checks without the tag were made with `pre=none`) and the word rules (`rules=2`, with a hash of `[check] names` when there are any; checks without the tag were made by the rules before Takewise 0.4). A check by other word rules is not current either, but is compared again from the words it has, without running whisper, so listing a name clears its findings everywhere; a check by another model or preprocessing is transcribed again, as is a take whose current check is re-run explicitly. Such a check is not current: `check` (and its `--stale-only`) and the window's list of takes to check pick it up as stale while transcription can be set up, so changing `[check] whisper_model` re-checks the takes without turning their words into failures while the new model is missing.
+- **Re-checks:** when only a line's slot moved since a take's check (the same text), checking it again recomputes the verdict from that check's words and a fresh energy analysis, without running whisper; the sound finding of rule 7 carries over. The `checked` event's `checker` names the whisper model and how the audio is prepared before transcription (`pre=hp60+norm` since milestone 4b; checks without the tag were made with `pre=none`) and the word rules (`rules=2`, with a hash of `[check] names` and `[pronounce]` when there are any; checks without the tag were made by the rules before Takewise 0.4). A check by other word rules is not current either, but is compared again from the words it has, without running whisper, so listing a name clears its findings everywhere; a check by another model or preprocessing is transcribed again, as is a take whose current check is re-run explicitly. Such a check is not current: `check` (and its `--stale-only`) and the window's list of takes to check pick it up as stale while transcription can be set up, so changing `[check] whisper_model` re-checks the takes without turning their words into failures while the new model is missing.
 - **Ranking** among a line's takes, using effective verdicts: takes whose file is missing rank last and are never proposed; then `keep` before `listen` and `unchecked` (equal) before `retake`; then fewer word differences; then smaller overrun; then outside `score`; then newest. The top take is proposed, never chosen automatically.
 
 ## CLI

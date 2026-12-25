@@ -10,6 +10,7 @@ use crate::ledger::{
     Checked, EventKind, Judged, Ledger, PassagePiece, Recorded, Snapshot, Verdict,
 };
 use crate::project::Project;
+use crate::pronounce::{Cue, cues};
 use crate::script::{Problem, validate};
 use crate::takes::{TakeRef, interrupted_commit, scan};
 
@@ -41,6 +42,9 @@ pub struct LineState {
     pub start: f64,
     /// The resolved slot end.
     pub end: f64,
+    /// The line's words that `[pronounce]` says how to say, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pronounce: Vec<Cue>,
     /// The passage the line belongs to, named by the id of its first line:
     /// consecutive lines less than `[record] passage_gap_s` apart, which
     /// can be recorded in one go.
@@ -308,6 +312,7 @@ pub fn fold(project: &Project, ledger: &Ledger) -> State {
             text: current.text.clone(),
             start: current.start,
             end: current.end,
+            pronounce: cues(&current.text, &project.config.pronounce),
             passage,
             takes,
             chosen,

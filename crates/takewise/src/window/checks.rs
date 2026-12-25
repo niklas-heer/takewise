@@ -346,7 +346,7 @@ pub struct Checks {
 /// read.
 fn word_rules(dir: &Path) -> WordRules {
     Project::open(dir)
-        .map(|project| WordRules::new(&project.config.check))
+        .map(|project| WordRules::new(&project.config.check, &project.config.pronounce))
         .unwrap_or_default()
 }
 

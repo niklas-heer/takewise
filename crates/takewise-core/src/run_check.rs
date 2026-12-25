@@ -91,7 +91,7 @@ pub fn check_take(
     let passage = recorded.passage.as_ref();
     let analysis = analyze_take(&samples, rate, project.config.record.preroll_s, passage);
     let piece = passage.map(|piece| piece_context(dir, piece));
-    let rules = WordRules::new(&project.config.check);
+    let rules = WordRules::new(&project.config.check, &project.config.pronounce);
     let by = checker(version, &transcriber.model(), &rules);
     let reused = reusable_check(&ledger, take, &snapshot, &by).and_then(|previous| {
         rebuild_checked(
@@ -210,7 +210,7 @@ pub fn unchecked_takes(project: &Project, ledger: &Ledger) -> Vec<Unchecked> {
         CheckedBy {
             model: &project.config.check.whisper_model,
             pre: PREPROCESSING,
-            rules: &WordRules::new(&project.config.check).tag(),
+            rules: &WordRules::new(&project.config.check, &project.config.pronounce).tag(),
         },
     )
 }
@@ -512,7 +512,7 @@ mod tests {
         assert_ne!(config, named);
         fs::write(&file, named).unwrap();
         let project = Project::open(&dir).unwrap();
-        let rules = WordRules::new(&project.config.check).tag();
+        let rules = WordRules::new(&project.config.check, &project.config.pronounce).tag();
         let by = CheckedBy {
             rules: &rules,
             ..FAKE

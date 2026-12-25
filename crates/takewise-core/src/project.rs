@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit::ScriptVersion;
 use crate::error::{Error, Result, io};
+use crate::pronounce::Pronunciations;
 use crate::script::Script;
 
 pub const PROJECT_FILE: &str = "project.toml";
@@ -50,6 +51,9 @@ pub struct ProjectConfig {
     pub record: RecordConfig,
     #[serde(default)]
     pub check: CheckConfig,
+    /// How the script's special words are said (see [`crate::pronounce`]).
+    #[serde(default, skip_serializing_if = "Pronunciations::is_empty")]
+    pub pronounce: Pronunciations,
     #[serde(default, skip_serializing_if = "OutputConfig::is_unset")]
     pub output: OutputConfig,
     #[serde(default, skip_serializing_if = "MonitorConfig::is_default")]
@@ -329,6 +333,7 @@ impl Project {
             input: InputConfig::default(),
             record: RecordConfig::default(),
             check: CheckConfig::default(),
+            pronounce: Pronunciations::new(),
             output: OutputConfig::default(),
             monitor: MonitorConfig::default(),
             calibration: None,

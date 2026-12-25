@@ -71,6 +71,16 @@ Each line's `passage` names the passage it belongs to, by the id of the passage'
 
 `problems` block an export; `notices` inform. One notice to act on with the narrator is `rescued-audio`: the window could not save a take or passage into the project (its disk was full or gone) and kept the audio in the folder the message names, with the steps to bring it back ([reference](reference.md#rescued-audio)). One folder can hold several recordings: restore all of them before the folder is deleted, and never delete a WAV the message lists as having no JSON file without the narrator.
 
+Give names and foreign words a pronunciation, so the narrator sees it under the line and can hear it with S:
+
+```sh
+takewise pronounce my-film.takewise Knysna --say "NIZE-nuh" --json
+takewise pronounce my-film.takewise Schnapsidee --voice de --json
+takewise pronounce my-film.takewise "De Nuy" --say "duh NAY" --audio names/de-nuy.wav --json
+```
+
+Without options the command lists the words and the lines they are in; `--out words.wav` speaks them into a file, `--remove` takes one out. Do not put pronunciations into a line's `note` as well. Check a respelling against a source: a wrong one is read out confidently.
+
 ## 3. The narrator records
 
 ```sh
@@ -85,7 +95,7 @@ This opens the recording window in `Takewise.app`; the narrator records one or m
 takewise check promo.takewise --json
 ```
 
-`check` checks every take without a current check (the window usually has already) and prints what it found. A take gets a verdict, `keep`, `listen` or `retake`, with reasons: no speech, clipping, missing, extra or misheard words (named, with times), an overrun of the line's slot, an early start, background noise. The words come from `whisper-cli` without the script as a prompt, so it does not hear what it expects. It spells names it does not know by ear: list the script's unusual names in `project.toml` as `[check] names = ["Knysna", "Montagu"]`, best before recording, and spellings that sound like them are no findings. A `retake` verdict is a finding about the take, not an error: the command still exits 0. Times here (`transcript`, `word_diffs`, `speech`) are seconds from the take's first sample; `overrun_s` is how far the speech ends past the line's slot (negative: before it).
+`check` checks every take without a current check (the window usually has already) and prints what it found. A take gets a verdict, `keep`, `listen` or `retake`, with reasons: no speech, clipping, missing, extra or misheard words (named, with times), an overrun of the line's slot, an early start, background noise. The words come from `whisper-cli` without the script as a prompt, so it does not hear what it expects. It spells names it does not know by ear: list the script's unusual names in `project.toml` as `[check] names = ["Knysna", "Montagu"]`, best before recording, and spellings that sound like them are no findings. Words given a pronunciation (see step 2) count as listed. A `retake` verdict is a finding about the take, not an error: the command still exits 0. Times here (`transcript`, `word_diffs`, `speech`) are seconds from the take's first sample; `overrun_s` is how far the speech ends past the line's slot (negative: before it).
 
 <!-- output of: takewise check promo.takewise --json -->
 ```json

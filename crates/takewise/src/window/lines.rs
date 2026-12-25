@@ -117,6 +117,7 @@ mod tests {
             text: "A line.".to_owned(),
             start: 0.0,
             end: 1.0,
+            pronounce: Vec::new(),
             passage: passage.to_owned(),
             takes: Vec::new(),
             chosen: None,

@@ -154,6 +154,19 @@ After each take, on your Mac:
 
 The first finding is the reason shown under the take. These are automated checks with limits: P plays the line in context, the take locked to the film, so you can listen before you choose. The word checks default to English; `[check] language` in `project.toml` takes any Whisper language code, but the matching of numbers and contractions is tuned for English. Until the speech model is installed, takes get `listen` ("words not checked") while timing and sound can still give `retake`, and their words are checked once it is there.
 
+### Names you're not sure how to say
+
+Give a place name or a foreign word its pronunciation once, and every line that has it shows it under the text. Press S to hear it before you record:
+
+```toml
+[pronounce]
+Knysna = "NIZE-nuh"                                      # a respelling, read by an English voice
+Schnapsidee = { voice = "de" }                           # the word itself, read by a German voice
+"De Nuy" = { say = "duh NAY", audio = "names/de-nuy.wav" } # a recording, such as a local saying it
+```
+
+The voices are the ones macOS has, so nothing leaves your Mac; they are a rough guide, and a recording is better. Words listed here count as `[check] names` too. `takewise pronounce my-film.takewise Knysna --say NIZE-nuh` does the same from the command line.
+
 ### Pick the microphone, watch the level
 
 <p align="center"><img src="docs/images/audio-panel.png" alt="The audio panel: the input &quot;USB Audio Interface&quot;, a live meter for each of its two channels with channel 1 moving, and the output; below it the input meter with a red &quot;near clipping · K clears&quot; light." width="374"><br><sub>The audio panel, and a peak near clipping.</sub></p>
@@ -233,6 +246,7 @@ To place each take on its own instead, see [placing takes one by one](docs/agent
 | ↑ / ↓ | Previous or next line |
 | N | Go to the next line without a chosen take |
 | ← / → | Previous or next take |
+| S | Hear how the line's special words are said, or stop them (the words in `[pronounce]`) |
 | A | The audio panel: input, channel, output, meters |
 | C | The setup check |
 | L | Measure the latency again: the setup check's latency step alone (15 s) |

@@ -8,9 +8,9 @@ use clap::{ArgGroup, Parser, Subcommand, ValueEnum};
 use serde::Serialize;
 use serde_json::json;
 use takewise_core::{
-    self as tw, AvailableInput, CalibrationInfo, CheckConfig, ExportOptions, Field, FilmInfo,
-    Judgment, LineState, Problem, Project, RepairReport, Route, ScriptVersion, State, Verdict,
-    check_input,
+    self as tw, AvailableInput, CalibrationInfo, CheckConfig, Cue, ExportOptions, Field, FilmInfo,
+    Judgment, LineState, Problem, Project, Pronunciation, RepairReport, Route, ScriptVersion,
+    State, Verdict, check_input,
 };
 use takewise_media::{DeviceInfo, Transport};
 
@@ -107,6 +107,11 @@ enum Command {
         #[command(subcommand)]
         command: ScriptCommand,
     },
+    /// How the script's special words are said (`[pronounce]`): lists them
+    /// with the lines they are in, or sets or removes one. The window shows
+    /// them under the line and says them (S), and the checks accept what
+    /// sounds like them.
+    Pronounce(PronounceArgs),
     /// Check takes: speech, sound, timing and words (whisper-cli), and
     /// append a `checked` event for each. Without --line, checks every take
     /// without a check against its line as it is now. Retake verdicts exit
@@ -328,6 +333,7 @@ pub fn run(cli: Cli) -> Result<Outcome, CliError> {
             };
             script_set(&dir, &line, field, expect.as_ref())
         }
+        Command::Pronounce(args) => pronounce(args),
         Command::Check {
             dir,
             line,
@@ -883,6 +889,128 @@ fn script_set(
         json!({ "line": line, "script_version": version.to_string() }),
         format!("Updated {line}"),
     ))
+}
+
+#[derive(Debug, clap::Args)]
+#[command(group(ArgGroup::new("change").multiple(true).args(["say", "voice", "audio"]).conflicts_with("remove")))]
+pub struct PronounceArgs {
+    dir: PathBuf,
+    /// The word or phrase as the script writes it.
+    word: Option<String>,
+    /// A respelling to read, such as `NIZE-nuh`.
+    #[arg(long, requires = "word")]
+    say: Option<String>,
+    /// The language whose macOS voice reads the word as written, such as
+    /// `de`; without it an English voice reads the respelling.
+    #[arg(long, requires = "word")]
+    voice: Option<String>,
+    /// A recording of the word, which is played instead of a voice.
+    #[arg(long, requires = "word")]
+    audio: Option<PathBuf>,
+    /// Remove the word.
+    #[arg(long, requires = "word")]
+    remove: bool,
+    /// Speak the word (or, without one, all of them) into this WAV file.
+    #[arg(long, conflicts_with = "remove")]
+    out: Option<PathBuf>,
+}
+
+/// `takewise pronounce`: changes `[pronounce]` when asked to, then reports
+/// the words with the lines they are in.
+fn pronounce(args: PronounceArgs) -> Result<Outcome, CliError> {
+    let PronounceArgs {
+        dir,
+        word,
+        say,
+        voice,
+        audio,
+        remove,
+        out,
+    } = args;
+    let (dir, word, out) = (dir.as_path(), word.as_deref(), out.as_deref());
+    let mut how = Pronunciation { say, voice, audio };
+    if let Some(audio) = &how.audio {
+        // Kept relative when it lies in the project, which may move.
+        let full = std::path::absolute(audio)
+            .and_then(|path| path.canonicalize())
+            .map_err(|err| CliError::Setup(format!("{}: {err}", audio.display())))?;
+        let root = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+        how.audio = Some(
+            full.strip_prefix(&root)
+                .map(Path::to_owned)
+                .unwrap_or(full.clone()),
+        );
+    }
+    if let Some(word) = word {
+        if remove {
+            tw::set_pronunciation(dir, word, None)?;
+        } else if how != Pronunciation::default() {
+            tw::set_pronunciation(dir, word, Some(&how))?;
+        }
+    }
+    let project = Project::open(dir)?;
+    let table = &project.config.pronounce;
+    let mut words = Vec::new();
+    let mut cues = Vec::new();
+    let mut text = String::new();
+    for (name, how) in table {
+        if !remove && word.is_some_and(|word| word != name) {
+            continue;
+        }
+        let cue = Cue {
+            word: name.clone(),
+            how: how.clone(),
+        };
+        let lines: Vec<&str> = project
+            .script
+            .lines
+            .iter()
+            .filter(|line| {
+                tw::pronounce::cues(&line.text, table)
+                    .iter()
+                    .any(|found| found.word == *name)
+            })
+            .map(|line| line.id.as_str())
+            .collect();
+        let used = if lines.is_empty() {
+            "in no line".to_owned()
+        } else {
+            lines.join(", ")
+        };
+        writeln!(text, "{name}: {} ({used})", said(how)).ok();
+        words.push(json!({ "word": name, "say": how.say, "voice": how.voice, "audio": how.audio, "lines": lines }));
+        cues.push(cue);
+    }
+    if let Some(word) = word.filter(|_| cues.is_empty() && !remove) {
+        return Err(tw::Error::UnknownWord(word.to_owned()).into());
+    }
+    let length_s = match out {
+        Some(out) => {
+            let length_s = tw::pronounce::speak(dir, &cues, out)?;
+            writeln!(text, "Wrote {} ({length_s:.1} s)", out.display()).ok();
+            Some(length_s)
+        }
+        None => None,
+    };
+    if text.is_empty() {
+        text.push_str("No words in [pronounce].\n");
+    }
+    Ok(Outcome::new(
+        json!({ "words": words, "out": out, "length_s": length_s }),
+        text,
+    ))
+}
+
+/// How a word is said, in one phrase.
+fn said(how: &Pronunciation) -> String {
+    let parts = [
+        how.say.clone(),
+        how.voice.as_ref().map(|voice| format!("{voice} voice")),
+        how.audio
+            .as_ref()
+            .map(|audio| format!("recording {}", audio.display())),
+    ];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
 }
 
 #[derive(Debug, clap::Args)]

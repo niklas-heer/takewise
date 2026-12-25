@@ -26,6 +26,7 @@ mod prompter;
 mod recorder;
 mod recover;
 mod remembered;
+mod say;
 #[cfg(feature = "screenshots")]
 pub mod screenshots;
 mod setup;
@@ -71,6 +72,7 @@ gpui_kit::actions!(
         Retake,
         PlayInContext,
         PlayPassage,
+        SayWords,
         MarkStart,
         Edit,
         PrevLine,
@@ -136,10 +138,10 @@ const EDITING: &str = "RecorderEditing";
 /// The key context while the setup check is open: Space and Enter drive it.
 const SETUP: &str = "RecorderSetup";
 /// The keys, along the window's bottom edge.
-const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
+const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
 /// The keys while monitoring is unavailable: the monitor volume keys are
 /// not advertised.
-const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
 /// How often the input devices are checked while idle.
 const INPUT_CHECK_S: f64 = 2.0;
 /// How often the window looks whether its frames stopped (minimized,
@@ -170,6 +172,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("r", Retake, Some(CONTEXT)),
         KeyBinding::new("p", PlayInContext, Some(CONTEXT)),
         KeyBinding::new("shift-p", PlayPassage, Some(CONTEXT)),
+        KeyBinding::new("s", SayWords, Some(CONTEXT)),
         KeyBinding::new("m", MarkStart, Some(CONTEXT)),
         KeyBinding::new("e", Edit, Some(CONTEXT)),
         KeyBinding::new("up", PrevLine, Some(CONTEXT)),
@@ -248,7 +251,7 @@ fn check_key(project: &Project, models_dir: &Path) -> CheckKey {
         checker: tw::checker(
             env!("CARGO_PKG_VERSION"),
             &model,
-            &tw::words::WordRules::new(config),
+            &tw::words::WordRules::new(config, &project.config.pronounce),
         ),
         language: config.language.clone(),
     }
@@ -579,6 +582,11 @@ pub struct RecordingWindow {
     checks_for: CheckKey,
     /// Makes the check worker's checker for the project as it is now.
     make_checker: Box<dyn Fn(&Project) -> Checker>,
+    /// The special words being prepared to be said, and those said last,
+    /// whose file the player may still read.
+    preparing: Option<say::Preparing>,
+    said: Option<say::Preparing>,
+    speak: say::Speak,
     focus: FocusHandle,
     subscriptions: Vec<Subscription>,
     /// The connected inputs as last checked.
@@ -725,6 +733,9 @@ impl RecordingWindow {
             checks,
             checks_for,
             make_checker: Box::new(self::checker),
+            preparing: None,
+            said: None,
+            speak: tw::pronounce::speak,
             focus,
             subscriptions,
             inputs: Vec::new(),
@@ -1273,6 +1284,7 @@ impl RecordingWindow {
     /// Starts a take of the current line, or with `whole_passage` of the
     /// lines from it through the end of its passage.
     fn begin_take(&mut self, whole_passage: bool) {
+        self.forget_words();
         self.check_inputs();
         if let Err(why) = self.notice_film_change() {
             self.message = Some(why);
@@ -1376,6 +1388,7 @@ impl RecordingWindow {
                 .as_ref()
                 .map(|(device, channel)| (device.as_str(), *channel)),
         );
+        self.tick_words();
         self.hold_start();
         let update = self.recorder.tick(&mut *self.media, &self.dir);
         self.show(update);
@@ -1494,6 +1507,7 @@ impl RecordingWindow {
 
     fn record(&mut self, _: &Record, _: &mut Window, cx: &mut Context<Self>) {
         self.other_action();
+        self.stop_saying();
         if self.recorder.is_recording() {
             self.finish_take();
         } else if self.recorder.is_playing() {
@@ -1551,6 +1565,7 @@ impl RecordingWindow {
     }
 
     fn play(&mut self, _: &PlayInContext, _: &mut Window, cx: &mut Context<Self>) {
+        self.forget_words();
         self.other_action();
         if self.recorder.is_recording() {
             return;
@@ -1652,6 +1667,7 @@ impl RecordingWindow {
     }
 
     fn edit(&mut self, _: &Edit, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_words();
         self.other_action();
         if self.recorder.is_recording() || self.recorder.is_playing() {
             return;
@@ -1747,6 +1763,7 @@ impl RecordingWindow {
     }
 
     fn go_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.forget_words();
         self.recorder.stop_playback(&mut *self.media);
         self.line = line;
         self.scroll.reset();
@@ -2130,6 +2147,7 @@ fn take_actions(
         .on_action(cx.listener(RecordingWindow::choose_passage))
         .on_action(cx.listener(RecordingWindow::play))
         .on_action(cx.listener(RecordingWindow::play_passage))
+        .on_action(cx.listener(RecordingWindow::say_words))
         .on_action(cx.listener(RecordingWindow::mark))
         .on_action(cx.listener(RecordingWindow::edit))
         .on_action(cx.listener(RecordingWindow::cancel_edit))
@@ -2157,6 +2175,9 @@ impl Render for RecordingWindow {
         let now = self.media.host_now_s();
         let scroll_rows = self.scroll_rows(film_s, now);
         let (note, next) = self.prompter_cues();
+        let pronounce = self.prompter_line().map_or_else(Vec::new, |reading| {
+            tw::pronounce::cues(reading.text, &self.project.config.pronounce)
+        });
         // The film's recovery has its own notice, beside any other.
         let film = recorder::join(self.film_status(), self.film_note(now));
         // Said once: as why recording is off, or else beside the film's
@@ -2169,6 +2190,7 @@ impl Render for RecordingWindow {
         let prompter = prompter::Prompter {
             film_s,
             reading: self.prompter_line(),
+            pronounce,
             note,
             next,
             passed: self.prompter_passed(),

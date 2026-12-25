@@ -61,6 +61,7 @@ use std::collections::BTreeSet;
 
 use crate::ledger::{Word, WordDiff, WordDiffKind};
 use crate::project::CheckConfig;
+use crate::pronounce::Pronunciations;
 use crate::{sounds, spelling};
 
 /// The version of the rules that compare a transcript with the script,
@@ -74,21 +75,31 @@ const RULES: u32 = 2;
 pub struct WordRules {
     /// The words of the names, normalized; an `'s` is not part of them.
     names: BTreeSet<String>,
+    /// The names, as [`written`] has them, that `[pronounce]` respells, with
+    /// the respelling: whisper may spell what it says, not the name.
+    says: Vec<(String, String)>,
     english: bool,
 }
 
 impl Default for WordRules {
     fn default() -> Self {
-        WordRules::new(&CheckConfig::default())
+        WordRules::new(&CheckConfig::default(), &Pronunciations::new())
     }
 }
 
 impl WordRules {
-    pub fn new(config: &CheckConfig) -> WordRules {
+    /// The rules of a project's `[check]` and `[pronounce]`, whose words are
+    /// names too.
+    pub fn new(config: &CheckConfig, pronounce: &Pronunciations) -> WordRules {
         WordRules {
+            says: pronounce
+                .iter()
+                .filter_map(|(word, how)| Some((written(&normalize(word)), how.say.clone()?)))
+                .collect(),
             names: config
                 .names
                 .iter()
+                .chain(pronounce.keys())
                 .flat_map(|name| normalize(name))
                 .filter(Token::is_letters)
                 .map(|token| token.text)
@@ -105,7 +116,13 @@ impl WordRules {
         }
         // FNV-1a: the tag is stored, so it must not change between builds.
         let mut hash = 0x811c_9dc5_u32;
-        for byte in self.names.iter().flat_map(|name| name.bytes().chain([0])) {
+        let says = self.says.iter().flat_map(|(name, say)| [name, say]);
+        for byte in self
+            .names
+            .iter()
+            .chain(says)
+            .flat_map(|text| text.bytes().chain([0]))
+        {
             hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
         }
         format!("{RULES}+names:{hash:08x}")
@@ -1489,7 +1506,19 @@ impl Alignment<'_> {
         expected.iter().all(|e| self.rules.is_name(e))
             && heard.iter().all(|h| h.token.is_letters())
             && !heard.iter().any(|h| self.rules.is_name(&h.token))
-            && sounds::is_same_name(&written(expected.iter()), &written(tokens_of(heard)))
+            && self
+                .spellings(expected)
+                .iter()
+                .any(|name| sounds::is_same_name(name, &written(tokens_of(heard))))
+    }
+
+    /// The tokens as written and, for a name `[pronounce]` respells, as said.
+    fn spellings(&self, expected: &[Token]) -> Vec<String> {
+        let name = written(expected);
+        let said = self.rules.says.iter().filter(|(word, _)| *word == name);
+        let mut spellings: Vec<String> = said.map(|(_, say)| say.clone()).collect();
+        spellings.push(name);
+        spellings
     }
 
     /// The last `n` expected tokens before `i` against the last `m` heard
@@ -1514,7 +1543,11 @@ impl Alignment<'_> {
             return None;
         }
         let alike = |expected: &[Token], heard: &[Heard]| {
-            sounds::likeness(&written(expected), &written(tokens_of(heard)))
+            let heard = written(tokens_of(heard));
+            self.spellings(expected)
+                .iter()
+                .map(|name| sounds::likeness(name, &heard))
+                .fold(0.0, f64::max)
         };
         let whole = alike(expected, heard);
         // Every word must bring the sounds closer: "our" is no part of
@@ -1682,10 +1715,13 @@ mod tests {
     }
 
     fn with_names(names: &[&str]) -> WordRules {
-        WordRules::new(&CheckConfig {
-            names: names.iter().map(|&name| name.to_owned()).collect(),
-            ..CheckConfig::default()
-        })
+        WordRules::new(
+            &CheckConfig {
+                names: names.iter().map(|&name| name.to_owned()).collect(),
+                ..CheckConfig::default()
+            },
+            &Pronunciations::new(),
+        )
     }
 
     /// The differences as `expected>heard`, `-missing` and `+extra`.
@@ -1733,10 +1769,13 @@ mod tests {
             "Our neighbors' favorite color",
         );
         assert_eq!(named(script, said, &WordRules::default()), tokens(""));
-        let german = WordRules::new(&CheckConfig {
-            language: "de".to_owned(),
-            ..CheckConfig::default()
-        });
+        let german = WordRules::new(
+            &CheckConfig {
+                language: "de".to_owned(),
+                ..CheckConfig::default()
+            },
+            &Pronunciations::new(),
+        );
         assert_eq!(named("schön", "schon", &german), ["schön>schon"]);
     }
 
@@ -1766,6 +1805,23 @@ mod tests {
         assert_eq!(named("On to Knysna now", "On to now", &rules), ["-knysna"]);
         assert_eq!(named("On to Knysna", "On to to Neissner", &rules), ["+to"]);
         assert_eq!(named("To Sigurd", "To our Sigert", &rules), ["+our"]);
+    }
+
+    #[test]
+    fn a_word_with_a_pronunciation_matches_what_sounds_like_it() {
+        let table: Pronunciations =
+            toml::from_str("potjiekos = \"POY-kee-koss\"\n\"De Nuy\" = \"duh NAY\"\n").unwrap();
+        let rules = WordRules::new(&CheckConfig::default(), &table);
+        for said in ["a poiki costs", "a poikey kos", "a potjiekos"] {
+            assert_eq!(named("a potjiekos", said, &rules), tokens(""), "{said}");
+        }
+        assert_eq!(named("at De Nuy", "at Dunay", &rules), tokens(""));
+        assert_eq!(
+            named("a potjiekos", "a sandwich", &rules),
+            ["potjiekos>sandwich"]
+        );
+        // Another way to say it is another rule.
+        assert_ne!(rules.tag(), with_names(&["potjiekos", "De Nuy"]).tag());
     }
 
     #[test]

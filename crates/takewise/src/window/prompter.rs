@@ -17,7 +17,7 @@ use gpui_kit::{
     AnyElement, Entity, HighlightStyle, IntoElement, ParentElement as _, Styled as _, StyledText,
     TextLayout, div, prelude::FluentBuilder as _, px, relative, rgb,
 };
-use takewise_core::pace_fill;
+use takewise_core::{Cue, pace_fill};
 
 use super::{colors, meter};
 
@@ -137,6 +137,8 @@ pub struct Prompter<'a> {
     /// The line as a take started with it while it records, else the
     /// current line.
     pub reading: Option<Reading<'a>>,
+    /// The line's special words with how they are said.
+    pub pronounce: Vec<Cue>,
     pub note: Option<&'a str>,
     pub next: Option<&'a str>,
     /// The row above the current line for the line just read.
@@ -298,6 +300,7 @@ impl Prompter<'_> {
                 )
             })
             .child(with_passed(current, self.passed))
+            .children(pronunciations(&self.pronounce))
             .when_some(self.note, |el, note| {
                 el.child(
                     div()
@@ -328,6 +331,36 @@ impl Prompter<'_> {
             .into_any_element();
         (element, layout)
     }
+}
+
+/// "Knysna NIZE-nuh": the line's special words with how they are said, in
+/// one row that wraps; nothing for a line without any.
+fn pronunciations(cues: &[Cue]) -> Option<AnyElement> {
+    if cues.is_empty() {
+        return None;
+    }
+    let words = cues.iter().map(|cue| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .child(div().text_color(rgb(colors::DIM)).child(cue.word.clone()))
+            .children(
+                cue.how
+                    .say
+                    .as_ref()
+                    .map(|say| div().text_color(rgb(colors::ACCENT)).child(say.clone())),
+            )
+    });
+    Some(
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(24.))
+            .text_size(px(18.))
+            .children(words)
+            .child(div().text_color(rgb(colors::FAINT)).child("S to hear"))
+            .into_any_element(),
+    )
 }
 
 /// The current line, with the row for the line just read above it during

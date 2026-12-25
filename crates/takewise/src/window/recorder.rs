@@ -325,6 +325,17 @@ enum Phase {
     Idle,
     Recording(Box<Take>),
     Playing(Playback),
+    /// Special words are spoken, without the film.
+    Saying(Saying),
+}
+
+struct Saying {
+    length_s: f64,
+    /// The level the words play at (`[record] voice_gain_db`).
+    gain_db: f64,
+    opened_host_s: f64,
+    /// When they end, once they play.
+    ends_host_s: Option<f64>,
 }
 
 struct Take {
@@ -621,7 +632,12 @@ impl Recorder {
     }
 
     pub fn is_playing(&self) -> bool {
-        matches!(self.phase, Phase::Playing(_))
+        matches!(self.phase, Phase::Playing(_) | Phase::Saying(_))
+    }
+
+    /// Whether special words are spoken.
+    pub fn is_saying(&self) -> bool {
+        matches!(self.phase, Phase::Saying(_))
     }
 
     /// The line being recorded: during a passage take, the one being read.
@@ -1375,6 +1391,29 @@ impl Recorder {
         Ok(())
     }
 
+    /// Plays the words spoken into the WAV at `path`, `length_s` long, where
+    /// the takes play; the film stays where it is.
+    pub fn start_saying(
+        &mut self,
+        media: &mut dyn Media,
+        path: &Path,
+        length_s: f64,
+        gain_db: f64,
+    ) -> Result<(), String> {
+        if !matches!(self.phase, Phase::Idle) {
+            return Err("A take or playback is already running.".to_owned());
+        }
+        self.end_warmup(media);
+        media.open_take(path)?;
+        self.phase = Phase::Saying(Saying {
+            length_s,
+            gain_db,
+            opened_host_s: media.host_now_s(),
+            ends_host_s: None,
+        });
+        Ok(())
+    }
+
     /// Plays the passage a take was cut from in context, from that take's
     /// line to the passage's end: the passage file locked to the film. From
     /// the passage's first piece, the film starts at the passage's first
@@ -1443,6 +1482,9 @@ impl Recorder {
             playback.film_gain_db = film_db;
             playback.voice_gain_db = voice_db;
         }
+        if let Phase::Saying(saying) = &mut self.phase {
+            saying.gain_db = voice_db;
+        }
     }
 
     /// Before each tick: whether a playback or a take's film that is about
@@ -1461,6 +1503,7 @@ impl Recorder {
     pub fn playback_waiting(&self, now: f64) -> bool {
         matches!(&self.phase, Phase::Playing(playback)
             if playback.started.is_none() || now < playback.starts_host_s)
+            || matches!(&self.phase, Phase::Saying(saying) if saying.ends_host_s.is_none())
     }
 
     /// At a decision: asks the player whether a take's film has started
@@ -1492,6 +1535,10 @@ impl Recorder {
     }
 
     pub fn stop_playback(&mut self, media: &mut dyn Media) {
+        if matches!(self.phase, Phase::Saying(_)) {
+            self.phase = Phase::Idle;
+            media.stop_take();
+        }
         if matches!(self.phase, Phase::Playing(_)) {
             self.phase = Phase::Idle;
             media.stop_take();
@@ -1548,13 +1595,58 @@ impl Recorder {
         }
         self.waiting_since = None;
         StartHold::Stop(match self.phase {
-            Phase::Playing(_) => match self.waiting_for.take() {
+            Phase::Playing(_) | Phase::Saying(_) => match self.waiting_for.take() {
                 Some(why) => format!("The playback stopped: {why}."),
                 None => "The playback stopped: the output could not be checked.".to_owned(),
             },
             _ => "the output could not be checked, so the film did not start; start the take again"
                 .to_owned(),
         })
+    }
+
+    /// The part of [`Recorder::tick`] while special words are spoken: starts
+    /// them once they have loaded, and ends them.
+    fn tick_saying(&mut self, media: &mut dyn Media, hold: StartHold, now: f64) -> Update {
+        let Phase::Saying(saying) = &mut self.phase else {
+            return Update::default();
+        };
+        match (saying.ends_host_s, hold) {
+            (Some(ends), _) if now < ends => Update::default(),
+            (Some(_), _) => {
+                self.stop_playback(media);
+                Update::default()
+            }
+            (None, StartHold::Stop(why)) => {
+                self.stop_playback(media);
+                Update {
+                    message: Some(why),
+                    ..Update::default()
+                }
+            }
+            (None, StartHold::Go) if media.take_ready() => {
+                let begin = now + START_LEAD_S;
+                saying.ends_host_s = Some(begin + saying.length_s);
+                media.take_set_gain_db(saying.gain_db);
+                match media.take_play_at(0.0, begin) {
+                    Ok(()) => Update::default(),
+                    Err(err) => {
+                        self.stop_playback(media);
+                        Update {
+                            message: Some(format!("Cannot say the words: {err}")),
+                            ..Update::default()
+                        }
+                    }
+                }
+            }
+            (None, _) if now - saying.opened_host_s > TAKE_LOAD_TIMEOUT_S => {
+                self.stop_playback(media);
+                Update {
+                    message: Some("The spoken words did not load; press S again.".to_owned()),
+                    ..Update::default()
+                }
+            }
+            (None, _) => Update::default(),
+        }
     }
 
     /// The part of [`Recorder::tick`] that depends on what runs.
@@ -1616,6 +1708,7 @@ impl Recorder {
                 let why = failure.map(|failure| format!("Recording stopped: {failure}"));
                 self.stop_take(media, dir, why, ran_to_end)
             }
+            Phase::Saying(_) => self.tick_saying(media, hold, now),
             Phase::Playing(playback) => match playback.started {
                 Some(tb) if tb.film_at(now) >= playback.stop_film_s => {
                     self.stop_playback(media);
