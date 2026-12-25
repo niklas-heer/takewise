@@ -1,5 +1,6 @@
-//! The line list: number, id, chosen mark and take count, with a thin bar
-//! beside the lines that form one passage.
+//! The line list: how many lines have a chosen take, then each line's
+//! number, id, chosen mark and take count, with a thin bar beside the lines
+//! that form one passage.
 
 use gpui_kit::{
     AnyElement, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
@@ -22,6 +23,19 @@ pub fn passage_edges(lines: &[LineState], idx: usize) -> Option<(bool, bool)> {
     let first = !same(idx.checked_sub(1).and_then(|prev| lines.get(prev)));
     let last = !same(lines.get(idx + 1));
     (!(first && last)).then_some((first, last))
+}
+
+/// How many lines have a chosen take, above the list: "12 of 94 chosen".
+pub fn progress(state: &State) -> AnyElement {
+    let (chosen, all) = (state.chosen_count(), state.lines.len());
+    let done = all > 0 && chosen == all;
+    div()
+        .px(px(14.))
+        .pt(px(10.))
+        .text_size(px(12.))
+        .text_color(rgb(if done { colors::GOOD } else { colors::DIM }))
+        .child(format!("{chosen} of {all} chosen"))
+        .into_any_element()
 }
 
 /// `scroll` follows the list's scroll position; the window scrolls it to

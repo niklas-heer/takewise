@@ -867,6 +867,47 @@ fn enter_chooses_selected_take(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn n_goes_to_the_next_line_without_a_chosen_take(cx: &mut TestAppContext) {
+    let f = open(cx, &[(DEVICE, 48_000)]);
+    let line = |cx: &mut TestAppContext| f.view.read_with(cx, |view, _| view.line);
+    let count = f
+        .view
+        .read_with(cx, |view, _| view.project.script.lines.len());
+    press(cx, f.window, &["down"]);
+    record_take(cx, &f);
+    press(cx, f.window, &["enter"]);
+    assert_eq!(line(cx), 1, "Enter stays on the line");
+    // From the first line N skips the chosen second one.
+    press(cx, f.window, &["up", "n"]);
+    assert_eq!(line(cx), 2);
+    // After the last line it starts again.
+    for _ in 3..count {
+        press(cx, f.window, &["down"]);
+    }
+    press(cx, f.window, &["n"]);
+    assert_eq!(line(cx), 0);
+    // Not while a take records.
+    begin(cx, &f, 100.0);
+    press(cx, f.window, &["n"]);
+    assert_eq!(line(cx), 0);
+    press(cx, f.window, &["space"]);
+}
+
+#[gpui_kit::test]
+fn the_window_opens_at_the_first_line_left_to_choose(cx: &mut TestAppContext) {
+    let f = open(cx, &[(DEVICE, 48_000)]);
+    record_take(cx, &f);
+    press(cx, f.window, &["enter"]);
+    let dir = f.dir.clone();
+    let again = open_with(cx, &[(DEVICE, 48_000)], |new| {
+        fs::copy(dir.join("takes.jsonl"), new.join("takes.jsonl")).expect("ledger");
+        fs::create_dir_all(new.join("takes/a")).expect("takes");
+        fs::copy(dir.join("takes/a/001.wav"), new.join("takes/a/001.wav")).expect("take");
+    });
+    assert_eq!(again.view.read_with(cx, |view, _| view.line), 1);
+}
+
+#[gpui_kit::test]
 fn mark_start_clamps(cx: &mut TestAppContext) {
     let f = open(cx, &[(DEVICE, 48_000)]);
     press(cx, f.window, &["down"]); // b: start 1.0, between a (0.0) and c (1.5)

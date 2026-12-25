@@ -75,6 +75,7 @@ gpui_kit::actions!(
         Edit,
         PrevLine,
         NextLine,
+        NextOpenLine,
         PrevTake,
         NextTake,
         CancelEdit,
@@ -135,10 +136,10 @@ const EDITING: &str = "RecorderEditing";
 /// The key context while the setup check is open: Space and Enter drive it.
 const SETUP: &str = "RecorderSetup";
 /// The keys, along the window's bottom edge.
-const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
+const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
 /// The keys while monitoring is unavailable: the monitor volume keys are
 /// not advertised.
-const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
 /// How often the input devices are checked while idle.
 const INPUT_CHECK_S: f64 = 2.0;
 /// How often the window looks whether its frames stopped (minimized,
@@ -173,6 +174,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("e", Edit, Some(CONTEXT)),
         KeyBinding::new("up", PrevLine, Some(CONTEXT)),
         KeyBinding::new("down", NextLine, Some(CONTEXT)),
+        KeyBinding::new("n", NextOpenLine, Some(CONTEXT)),
         KeyBinding::new("left", PrevTake, Some(CONTEXT)),
         KeyBinding::new("right", NextTake, Some(CONTEXT)),
         KeyBinding::new("a", TogglePanel, Some(CONTEXT)),
@@ -770,6 +772,10 @@ impl RecordingWindow {
         view.film.opened(now, identity);
         // The levels in use, within their ranges, are what takes play at.
         view.volumes.write_into(&mut view.project.config);
+        // A session that goes on starts at the first line left to choose.
+        if view.state.chosen_count() > 0 {
+            view.line = view.state.next_open(None).unwrap_or(0);
+        }
         view.after_reload(None);
         view.queue_checks(&loaded_unchecked);
         view.recover();
@@ -1418,6 +1424,7 @@ impl RecordingWindow {
             .flex()
             .flex_col()
             .bg(rgb(colors::PANEL))
+            .child(lines::progress(&self.state))
             .child(lines::lines(
                 &self.state,
                 self.line,
@@ -1716,8 +1723,32 @@ impl RecordingWindow {
         let Some(next) = self.line.checked_add_signed(delta).filter(|&i| i < count) else {
             return;
         };
+        self.go_to_line(next, cx);
+    }
+
+    /// N: the next line without a chosen take, from the start again after
+    /// the last one.
+    fn next_open_line(&mut self, _: &NextOpenLine, _: &mut Window, cx: &mut Context<Self>) {
+        self.other_action();
+        if self.recorder.is_recording() {
+            return;
+        }
+        match self.state.next_open(Some(self.line)) {
+            Some(next) if next != self.line => self.go_to_line(next, cx),
+            Some(_) => {
+                self.message = Some("Every other line has a chosen take.".to_owned());
+                cx.notify();
+            }
+            None => {
+                self.message = Some("Every line has a chosen take.".to_owned());
+                cx.notify();
+            }
+        }
+    }
+
+    fn go_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
         self.recorder.stop_playback(&mut *self.media);
-        self.line = next;
+        self.line = line;
         self.scroll.reset();
         self.take = None;
         self.fix_take();
@@ -2104,6 +2135,7 @@ fn take_actions(
         .on_action(cx.listener(RecordingWindow::cancel_edit))
         .on_action(cx.listener(|view, _: &PrevLine, _, cx| view.move_line(-1, cx)))
         .on_action(cx.listener(|view, _: &NextLine, _, cx| view.move_line(1, cx)))
+        .on_action(cx.listener(RecordingWindow::next_open_line))
         .on_action(cx.listener(|view, _: &PrevTake, _, cx| view.move_take(-1, cx)))
         .on_action(cx.listener(|view, _: &NextTake, _, cx| view.move_take(1, cx)))
 }
