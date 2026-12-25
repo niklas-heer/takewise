@@ -49,6 +49,52 @@ fn init(tmp: &Path) -> PathBuf {
     dir
 }
 
+#[test]
+fn pronounce_sets_lists_and_speaks_words() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    fs::write(
+        dir.join("script.toml"),
+        "[[line]]\nid = \"a\"\nstart = 1.0\ntext = \"On to Knysna.\"\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| json(takewise().arg("pronounce").arg(&dir).args(args));
+    assert_eq!(run(&[]).1["data"]["words"], serde_json::json!([]));
+    let (code, set) = run(&["Knysna", "--say", "NIZE-nuh"]);
+    assert_eq!(code, 0);
+    let word = &set["data"]["words"][0];
+    assert_eq!(
+        (&word["say"], &word["lines"][0]),
+        (&"NIZE-nuh".into(), &"a".into())
+    );
+    // The window's cue is in the status too.
+    let status = json(takewise().arg("status").arg(&dir)).1;
+    assert_eq!(
+        status["data"]["lines"][0]["pronounce"][0]["say"], "NIZE-nuh",
+        "{status}"
+    );
+    // A recording inside the project is kept relative to it.
+    write_take_wav(&dir.join("knysna.wav"), &vec![1_000_000; 48_000], RATE).unwrap();
+    let audio = dir.join("knysna.wav");
+    let out = tmp.path().join("out.wav");
+    let spoken = run(&[
+        "Knysna",
+        "--audio",
+        audio.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+    ])
+    .1;
+    assert_eq!(spoken["data"]["words"][0]["audio"], "knysna.wav");
+    assert_eq!(spoken["data"]["length_s"], 1.0);
+    assert!(out.is_file());
+    assert_eq!(run(&["Paarl"]).1["error"]["code"], "unknown-word");
+    assert_eq!(
+        run(&["Knysna", "--remove"]).1["data"]["words"],
+        serde_json::json!([])
+    );
+}
+
 fn json(cmd: &mut Command) -> (i32, Value) {
     let output = cmd.arg("--json").output().unwrap();
     let value = serde_json::from_slice(&output.stdout).unwrap_or_else(|err| {
@@ -1015,7 +1061,7 @@ fn cli_check_reports_verdicts_json() {
     assert_eq!(
         first["checker"],
         format!(
-            "takewise {} whisper ggml-large-v3-turbo.bin pre=hp60+norm",
+            "takewise {} whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2",
             env!("CARGO_PKG_VERSION")
         )
     );

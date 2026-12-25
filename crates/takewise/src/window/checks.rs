@@ -26,6 +26,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use takewise_core::words::WordRules;
 use takewise_core::{self as tw, Project, Snapshot, TakeRef, Transcriber, Transcript};
 
 /// How often the tools are stopped again while a take records, so one
@@ -341,6 +342,14 @@ pub struct Checks {
     checker: String,
 }
 
+/// The word rules of the project in `dir`, a new project's when it cannot be
+/// read.
+fn word_rules(dir: &Path) -> WordRules {
+    Project::open(dir)
+        .map(|project| WordRules::new(&project.config.check, &project.config.pronounce))
+        .unwrap_or_default()
+}
+
 impl Checks {
     /// Starts the worker; it ends once the `Checks` is dropped, abandoning
     /// a check in progress.
@@ -350,7 +359,11 @@ impl Checks {
             tools,
             tag,
         } = checker;
-        let checker = tw::checker(env!("CARGO_PKG_VERSION"), &transcriber.model());
+        let checker = tw::checker(
+            env!("CARGO_PKG_VERSION"),
+            &transcriber.model(),
+            &word_rules(&dir),
+        );
         let (jobs_tx, jobs_rx) = channel::<TakeRef>();
         let (done_tx, done_rx) = channel();
         let control = Arc::new(Control::default());

@@ -23,6 +23,7 @@ impl RecordingWindow {
         cx: &mut Context<Self>,
     ) {
         self.other_action();
+        self.stop_saying();
         if self.recorder.is_recording() {
             self.finish_take();
         } else if self.recorder.is_playing() {
@@ -103,6 +104,7 @@ impl RecordingWindow {
     /// passage's end; stops a playback that runs.
     pub(super) fn play_passage(&mut self, _: &PlayPassage, _: &mut Window, cx: &mut Context<Self>) {
         self.other_action();
+        self.forget_words();
         cx.notify();
         if self.recorder.is_recording() {
             return;

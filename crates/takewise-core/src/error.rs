@@ -51,6 +51,10 @@ pub enum Error {
     RescueJson { wav: PathBuf, source: Box<Error> },
     #[error("{0}")]
     MissingFfmpeg(String),
+    #[error("cannot say it: {0}")]
+    Voice(String),
+    #[error("[pronounce] has no {0:?}")]
+    UnknownWord(String),
     #[error("ffmpeg failed: {0}")]
     Ffmpeg(String),
     #[error("{0}")]
@@ -82,6 +86,8 @@ impl Error {
             Error::RescueJson { .. } => "rescue-json",
             Error::MissingFfmpeg(_) => "missing-tool",
             Error::Ffmpeg(_) => "ffmpeg-failed",
+            Error::Voice(_) => "voice",
+            Error::UnknownWord(_) => "unknown-word",
             Error::ExportSetting(_) => "bad-export-setting",
             Error::FilmRepointed { .. } => "film-repointed",
         }

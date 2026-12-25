@@ -703,7 +703,7 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::words::{align, normalize};
+    use crate::words::{WordRules, align, normalize};
 
     const FIXTURE: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -831,7 +831,7 @@ while [ $# -gt 0 ]; do if [ "$1" = "-of" ]; then out=$2; fi; shift; done
             "And so, my fellow Americans, ask not what your country can do for you; \
              ask what you can do for your country.",
         );
-        assert_eq!(align(&expected, &words), []);
+        assert_eq!(align(&expected, &words, &WordRules::default()), []);
     }
 
     #[test]
@@ -1286,7 +1286,7 @@ while [ $# -gt 0 ]; do if [ "$1" = "-of" ]; then out=$2; fi; shift; done
             panic!("{transcript:?}");
         };
         eprintln!("transcribed in {elapsed:.2?}: {words:?}");
-        assert_eq!(align(&normalize(LINE), &words), []);
+        assert_eq!(align(&normalize(LINE), &words, &WordRules::default()), []);
         let first = words[0].start;
         assert!(
             (PREROLL_S - 0.1..=PREROLL_S + 0.5).contains(&first),

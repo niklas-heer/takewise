@@ -226,8 +226,27 @@ pub fn line_offset_s(first_sample_film_s: f64, line_start: f64) -> f64 {
     first_sample_film_s - line_start
 }
 
+/// How long the pace guide rests after punctuation, in characters' worth of
+/// reading: a sentence's end and a comma. On the 94 lines of a narrated
+/// film, these bring the fill to 0.17 s from each word as it was read, on
+/// average, against 0.24 s without a rest.
+const REST_AFTER_SENTENCE: usize = 14;
+const REST_AFTER_COMMA: usize = 8;
+
+/// How long the pace guide rests after `c`, with `next` behind it. The
+/// comma of "1,500" and the end of the text have no rest.
+fn rest_after(c: char, next: Option<char>) -> usize {
+    match c {
+        _ if !next.is_some_and(char::is_whitespace) => 0,
+        '.' | '!' | '?' | ':' | '…' => REST_AFTER_SENTENCE,
+        ',' | ';' | '–' | '—' => REST_AFTER_COMMA,
+        _ => 0,
+    }
+}
+
 /// How many characters of `text` the pace guide fills at `now_film_s`: an
-/// even pace by character count across the slot, clamped to the text.
+/// even pace by character count across the slot that rests where a reader
+/// breathes, after punctuation, clamped to the text.
 pub fn pace_fill(text: &str, slot_start: f64, slot_end: f64, now_film_s: f64) -> usize {
     let total = text.chars().count();
     let span = slot_end - slot_start;
@@ -235,9 +254,20 @@ pub fn pace_fill(text: &str, slot_start: f64, slot_end: f64, now_film_s: f64) ->
         return if now_film_s >= slot_start { total } else { 0 };
     }
     let fraction = ((now_film_s - slot_start) / span).clamp(0.0, 1.0);
+    let rests = |filled: &mut usize, (c, next): (char, Option<char>)| {
+        *filled += 1 + rest_after(c, next);
+        Some(*filled)
+    };
+    // For each character, the pace units read once it is filled, its own
+    // rest included.
+    let next = text.chars().skip(1).map(Some).chain([None]);
+    let ends: Vec<usize> = text.chars().zip(next).scan(0, rests).collect();
+    let units = ends.last().copied().unwrap_or(0);
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let filled = (fraction * total as f64).round() as usize;
-    filled.min(total)
+    let read = (fraction * units as f64).round() as usize;
+    // A character is filled as soon as it is read, before its rest.
+    let before = |idx: usize| idx.checked_sub(1).map_or(0, |prev| ends[prev]);
+    (0..total).take_while(|&idx| before(idx) < read).count()
 }
 
 /// Where **M** may put line `idx`'s start: between the previous line's
@@ -429,6 +459,18 @@ mod tests {
             }
         );
         assert!(close(line_offset_s(7.95, 10.0), -2.05));
+    }
+
+    #[test]
+    fn pace_fill_rests_at_punctuation() {
+        // Four characters, a rest of 14, five more: 23 units over 23 s.
+        let text = "Yes. Then";
+        let at = |s: f64| pace_fill(text, 0.0, 23.0, s);
+        assert_eq!([at(1.0), at(4.0)], [1, 4]);
+        assert_eq!([at(10.0), at(18.0)], [4, 4]);
+        assert_eq!([at(19.0), at(23.0)], [5, 9]);
+        // No rest inside a number or after the last word.
+        assert_eq!(pace_fill("1,500.", 0.0, 6.0, 3.0), 3);
     }
 
     #[test]

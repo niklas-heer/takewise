@@ -26,6 +26,7 @@ mod prompter;
 mod recorder;
 mod recover;
 mod remembered;
+mod say;
 #[cfg(feature = "screenshots")]
 pub mod screenshots;
 mod setup;
@@ -71,10 +72,12 @@ gpui_kit::actions!(
         Retake,
         PlayInContext,
         PlayPassage,
+        SayWords,
         MarkStart,
         Edit,
         PrevLine,
         NextLine,
+        NextOpenLine,
         PrevTake,
         NextTake,
         CancelEdit,
@@ -135,10 +138,10 @@ const EDITING: &str = "RecorderEditing";
 /// The key context while the setup check is open: Space and Enter drive it.
 const SETUP: &str = "RecorderSetup";
 /// The keys, along the window's bottom edge.
-const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
+const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
 /// The keys while monitoring is unavailable: the monitor volume keys are
 /// not advertised.
-const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
 /// How often the input devices are checked while idle.
 const INPUT_CHECK_S: f64 = 2.0;
 /// How often the window looks whether its frames stopped (minimized,
@@ -169,10 +172,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("r", Retake, Some(CONTEXT)),
         KeyBinding::new("p", PlayInContext, Some(CONTEXT)),
         KeyBinding::new("shift-p", PlayPassage, Some(CONTEXT)),
+        KeyBinding::new("s", SayWords, Some(CONTEXT)),
         KeyBinding::new("m", MarkStart, Some(CONTEXT)),
         KeyBinding::new("e", Edit, Some(CONTEXT)),
         KeyBinding::new("up", PrevLine, Some(CONTEXT)),
         KeyBinding::new("down", NextLine, Some(CONTEXT)),
+        KeyBinding::new("n", NextOpenLine, Some(CONTEXT)),
         KeyBinding::new("left", PrevTake, Some(CONTEXT)),
         KeyBinding::new("right", NextTake, Some(CONTEXT)),
         KeyBinding::new("a", TogglePanel, Some(CONTEXT)),
@@ -243,7 +248,11 @@ fn check_key(project: &Project, models_dir: &Path) -> CheckKey {
     );
     CheckKey {
         model: models_dir.join(&config.whisper_model),
-        checker: tw::checker(env!("CARGO_PKG_VERSION"), &model),
+        checker: tw::checker(
+            env!("CARGO_PKG_VERSION"),
+            &model,
+            &tw::words::WordRules::new(config, &project.config.pronounce),
+        ),
         language: config.language.clone(),
     }
 }
@@ -573,6 +582,11 @@ pub struct RecordingWindow {
     checks_for: CheckKey,
     /// Makes the check worker's checker for the project as it is now.
     make_checker: Box<dyn Fn(&Project) -> Checker>,
+    /// The special words being prepared to be said, and those said last,
+    /// whose file the player may still read.
+    preparing: Option<say::Preparing>,
+    said: Option<say::Preparing>,
+    speak: say::Speak,
     focus: FocusHandle,
     subscriptions: Vec<Subscription>,
     /// The connected inputs as last checked.
@@ -719,6 +733,9 @@ impl RecordingWindow {
             checks,
             checks_for,
             make_checker: Box::new(self::checker),
+            preparing: None,
+            said: None,
+            speak: tw::pronounce::speak,
             focus,
             subscriptions,
             inputs: Vec::new(),
@@ -766,6 +783,10 @@ impl RecordingWindow {
         view.film.opened(now, identity);
         // The levels in use, within their ranges, are what takes play at.
         view.volumes.write_into(&mut view.project.config);
+        // A session that goes on starts at the first line left to choose.
+        if view.state.chosen_count() > 0 {
+            view.line = view.state.next_open(None).unwrap_or(0);
+        }
         view.after_reload(None);
         view.queue_checks(&loaded_unchecked);
         view.recover();
@@ -1263,6 +1284,7 @@ impl RecordingWindow {
     /// Starts a take of the current line, or with `whole_passage` of the
     /// lines from it through the end of its passage.
     fn begin_take(&mut self, whole_passage: bool) {
+        self.forget_words();
         self.check_inputs();
         if let Err(why) = self.notice_film_change() {
             self.message = Some(why);
@@ -1366,6 +1388,7 @@ impl RecordingWindow {
                 .as_ref()
                 .map(|(device, channel)| (device.as_str(), *channel)),
         );
+        self.tick_words();
         self.hold_start();
         let update = self.recorder.tick(&mut *self.media, &self.dir);
         self.show(update);
@@ -1414,6 +1437,7 @@ impl RecordingWindow {
             .flex()
             .flex_col()
             .bg(rgb(colors::PANEL))
+            .child(lines::progress(&self.state))
             .child(lines::lines(
                 &self.state,
                 self.line,
@@ -1483,6 +1507,7 @@ impl RecordingWindow {
 
     fn record(&mut self, _: &Record, _: &mut Window, cx: &mut Context<Self>) {
         self.other_action();
+        self.stop_saying();
         if self.recorder.is_recording() {
             self.finish_take();
         } else if self.recorder.is_playing() {
@@ -1540,6 +1565,7 @@ impl RecordingWindow {
     }
 
     fn play(&mut self, _: &PlayInContext, _: &mut Window, cx: &mut Context<Self>) {
+        self.forget_words();
         self.other_action();
         if self.recorder.is_recording() {
             return;
@@ -1641,6 +1667,7 @@ impl RecordingWindow {
     }
 
     fn edit(&mut self, _: &Edit, window: &mut Window, cx: &mut Context<Self>) {
+        self.forget_words();
         self.other_action();
         if self.recorder.is_recording() || self.recorder.is_playing() {
             return;
@@ -1712,8 +1739,33 @@ impl RecordingWindow {
         let Some(next) = self.line.checked_add_signed(delta).filter(|&i| i < count) else {
             return;
         };
+        self.go_to_line(next, cx);
+    }
+
+    /// N: the next line without a chosen take, from the start again after
+    /// the last one.
+    fn next_open_line(&mut self, _: &NextOpenLine, _: &mut Window, cx: &mut Context<Self>) {
+        self.other_action();
+        if self.recorder.is_recording() {
+            return;
+        }
+        match self.state.next_open(Some(self.line)) {
+            Some(next) if next != self.line => self.go_to_line(next, cx),
+            Some(_) => {
+                self.message = Some("Every other line has a chosen take.".to_owned());
+                cx.notify();
+            }
+            None => {
+                self.message = Some("Every line has a chosen take.".to_owned());
+                cx.notify();
+            }
+        }
+    }
+
+    fn go_to_line(&mut self, line: usize, cx: &mut Context<Self>) {
+        self.forget_words();
         self.recorder.stop_playback(&mut *self.media);
-        self.line = next;
+        self.line = line;
         self.scroll.reset();
         self.take = None;
         self.fix_take();
@@ -2095,11 +2147,13 @@ fn take_actions(
         .on_action(cx.listener(RecordingWindow::choose_passage))
         .on_action(cx.listener(RecordingWindow::play))
         .on_action(cx.listener(RecordingWindow::play_passage))
+        .on_action(cx.listener(RecordingWindow::say_words))
         .on_action(cx.listener(RecordingWindow::mark))
         .on_action(cx.listener(RecordingWindow::edit))
         .on_action(cx.listener(RecordingWindow::cancel_edit))
         .on_action(cx.listener(|view, _: &PrevLine, _, cx| view.move_line(-1, cx)))
         .on_action(cx.listener(|view, _: &NextLine, _, cx| view.move_line(1, cx)))
+        .on_action(cx.listener(RecordingWindow::next_open_line))
         .on_action(cx.listener(|view, _: &PrevTake, _, cx| view.move_take(-1, cx)))
         .on_action(cx.listener(|view, _: &NextTake, _, cx| view.move_take(1, cx)))
 }
@@ -2121,6 +2175,9 @@ impl Render for RecordingWindow {
         let now = self.media.host_now_s();
         let scroll_rows = self.scroll_rows(film_s, now);
         let (note, next) = self.prompter_cues();
+        let pronounce = self.prompter_line().map_or_else(Vec::new, |reading| {
+            tw::pronounce::cues(reading.text, &self.project.config.pronounce)
+        });
         // The film's recovery has its own notice, beside any other.
         let film = recorder::join(self.film_status(), self.film_note(now));
         // Said once: as why recording is off, or else beside the film's
@@ -2133,6 +2190,7 @@ impl Render for RecordingWindow {
         let prompter = prompter::Prompter {
             film_s,
             reading: self.prompter_line(),
+            pronounce,
             note,
             next,
             passed: self.prompter_passed(),

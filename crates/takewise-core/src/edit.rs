@@ -16,6 +16,7 @@ use crate::project::{
     CalibrationInfo, ExportConfig, FilmInfo, PROJECT_FILE, PreviousFilm, SCRIPT_FILE, SetupInfo,
     parse_script, read_config, read_script_bytes,
 };
+use crate::pronounce::Pronunciation;
 use crate::script::validate;
 
 /// One field of one line.
@@ -455,6 +456,48 @@ pub fn clear_output_device(dir: &Path) -> Result<()> {
     })
 }
 
+/// Sets how `word` is said in `[pronounce]` under the lock, replacing what
+/// was there and keeping the file's comments; `None` removes the word, which
+/// must be there.
+pub fn set_pronunciation(dir: &Path, word: &str, how: Option<&Pronunciation>) -> Result<()> {
+    let mut known = true;
+    edit_project_when(dir, |_, doc| {
+        let table = table_like(doc, "pronounce")?;
+        let Some(how) = how else {
+            known = table.remove(word).is_some();
+            return Ok(known);
+        };
+        let value = match (&how.say, &how.voice, &how.audio) {
+            (Some(say), None, None) => Value::from(say.as_str()),
+            (say, voice, audio) => {
+                let mut full = toml_edit::InlineTable::new();
+                let audio = audio.as_ref().map(|path| path.to_string_lossy());
+                for (key, text) in [
+                    ("say", say.as_deref()),
+                    ("voice", voice.as_deref()),
+                    ("audio", audio.as_deref()),
+                ] {
+                    if let Some(text) = text {
+                        full.insert(key, Value::from(text));
+                    }
+                }
+                Value::from(full)
+            }
+        };
+        // Written as `[pronounce.word]` before, it is one entry now.
+        if table.get(word).is_some_and(|item| !item.is_value()) {
+            table.remove(word);
+        }
+        set_value(table, word, Some(value));
+        Ok(true)
+    })?;
+    if known {
+        Ok(())
+    } else {
+        Err(Error::UnknownWord(word.to_owned()))
+    }
+}
+
 /// The levels [`set_volumes`] writes; `None` leaves that value as it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Volumes {
@@ -594,6 +637,34 @@ text = "Third."
 
     fn script_text(dir: &Path) -> String {
         fs::read_to_string(dir.join("script.toml")).unwrap()
+    }
+
+    #[test]
+    fn pronunciations_are_set_replaced_and_removed() {
+        let (_tmp, dir) = project();
+        let read = || Project::open(&dir).unwrap().config.pronounce;
+        let say = |say: &str| Pronunciation {
+            say: Some(say.to_owned()),
+            ..Pronunciation::default()
+        };
+        set_pronunciation(&dir, "Knysna", Some(&say("NIZE-nuh"))).unwrap();
+        let german = Pronunciation {
+            voice: Some("de".to_owned()),
+            ..Pronunciation::default()
+        };
+        set_pronunciation(&dir, "TÜV", Some(&german)).unwrap();
+        assert_eq!(
+            (&read()["Knysna"], &read()["TÜV"]),
+            (&say("NIZE-nuh"), &german)
+        );
+        set_pronunciation(&dir, "TÜV", Some(&say("tüff"))).unwrap();
+        assert_eq!(read()["TÜV"], say("tüff"));
+        set_pronunciation(&dir, "TÜV", None).unwrap();
+        assert_eq!(read().len(), 1);
+        assert!(matches!(
+            set_pronunciation(&dir, "TÜV", None),
+            Err(Error::UnknownWord(_))
+        ));
     }
 
     #[test]

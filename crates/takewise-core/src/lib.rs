@@ -15,6 +15,7 @@ pub mod models;
 pub mod passage;
 pub mod permission;
 pub mod project;
+pub mod pronounce;
 pub mod remembered;
 pub mod render;
 pub mod rescue;
@@ -24,7 +25,9 @@ pub mod run_check;
 pub mod script;
 pub mod session;
 pub mod setup;
+pub mod sounds;
 pub mod speech;
+pub mod spelling;
 pub mod state;
 pub mod takes;
 #[cfg(test)]
@@ -37,8 +40,8 @@ pub mod words;
 pub use check::Transcript;
 pub use edit::{
     Field, ScriptVersion, Volumes, clear_output_device, refresh_film, script_version,
-    set_calibration, set_export, set_film, set_latency_offset, set_line_field, set_route,
-    set_setup, set_volumes,
+    set_calibration, set_export, set_film, set_latency_offset, set_line_field, set_pronunciation,
+    set_route, set_setup, set_volumes,
 };
 pub use error::{Error, Result};
 pub use export::{
@@ -61,6 +64,7 @@ pub use project::{
     CalibrationInfo, CheckConfig, ExportConfig, ExportFormat, FilmInfo, InputConfig, MonitorConfig,
     OutputConfig, PreviousFilm, Processing, Project, ProjectConfig, RecordConfig, SetupInfo,
 };
+pub use pronounce::{Cue, Pronunciation, Pronunciations};
 pub use route::{
     Route, calibration_stale, effective_latency_offset, load_defaults, save_defaults,
     settings_path, setup_warning,

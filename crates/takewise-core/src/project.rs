@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::edit::ScriptVersion;
 use crate::error::{Error, Result, io};
+use crate::pronounce::Pronunciations;
 use crate::script::Script;
 
 pub const PROJECT_FILE: &str = "project.toml";
@@ -50,6 +51,9 @@ pub struct ProjectConfig {
     pub record: RecordConfig,
     #[serde(default)]
     pub check: CheckConfig,
+    /// How the script's special words are said (see [`crate::pronounce`]).
+    #[serde(default, skip_serializing_if = "Pronunciations::is_empty")]
+    pub pronounce: Pronunciations,
     #[serde(default, skip_serializing_if = "OutputConfig::is_unset")]
     pub output: OutputConfig,
     #[serde(default, skip_serializing_if = "MonitorConfig::is_default")]
@@ -295,6 +299,11 @@ impl Default for RecordConfig {
 pub struct CheckConfig {
     pub whisper_model: String,
     pub language: String,
+    /// Names and other words whisper does not know and spells as it hears
+    /// them: another spelling that sounds like one is no finding (see
+    /// [`crate::words::WordRules`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 impl Default for CheckConfig {
@@ -302,6 +311,7 @@ impl Default for CheckConfig {
         Self {
             whisper_model: "ggml-large-v3-turbo.bin".to_owned(),
             language: "en".to_owned(),
+            names: Vec::new(),
         }
     }
 }
@@ -323,6 +333,7 @@ impl Project {
             input: InputConfig::default(),
             record: RecordConfig::default(),
             check: CheckConfig::default(),
+            pronounce: Pronunciations::new(),
             output: OutputConfig::default(),
             monitor: MonitorConfig::default(),
             calibration: None,

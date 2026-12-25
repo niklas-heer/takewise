@@ -866,6 +866,124 @@ fn enter_chooses_selected_take(cx: &mut TestAppContext) {
     assert_eq!(chosen, vec![("a".to_owned(), 1, "narrator".to_owned())]);
 }
 
+/// Opens a project whose first line's word is said, by a stand-in voice
+/// that speaks for 2 s.
+fn open_with_words(cx: &mut TestAppContext) -> Fixture {
+    let f = open_with(cx, &[(DEVICE, 48_000)], |dir| {
+        tw::set_line_field(dir, "a", Field::Text("On to Knysna.".to_owned()), None).expect("text");
+        let how = tw::Pronunciation {
+            say: Some("NIZE-nuh".to_owned()),
+            ..tw::Pronunciation::default()
+        };
+        tw::set_pronunciation(dir, "Knysna", Some(&how)).expect("word");
+    });
+    f.view.update(cx, |view, _| {
+        view.speak = |_, cues, out| {
+            assert_eq!(cues.len(), 1);
+            tw::write_take_wav(out, &vec![0; 96_000], 48_000).map(|()| 2.0)
+        };
+    });
+    f
+}
+
+/// Draws frames until the prepared words play.
+fn wait_until_said(cx: &mut TestAppContext, f: &Fixture) {
+    for _ in 0..2000 {
+        frame(cx, f.window);
+        if f.view.read_with(cx, |view, _| view.recorder.is_saying()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    panic!("the words were never said");
+}
+
+#[gpui_kit::test]
+fn s_says_the_lines_special_words_without_the_film(cx: &mut TestAppContext) {
+    let f = open_with_words(cx);
+    f.media.set_now(200.0);
+    let films = f.media.0.borrow().plays.len();
+    press(cx, f.window, &["s"]);
+    wait_until_said(cx, &f);
+    frame(cx, f.window);
+    assert_eq!(f.media.0.borrow().take_plays, [(0.0, 200.3)]);
+    assert_eq!(f.media.0.borrow().plays.len(), films, "the film rests");
+    f.media.set_now(202.0);
+    frame(cx, f.window);
+    assert!(f.view.read_with(cx, |view, _| view.recorder.is_saying()));
+    f.media.set_now(202.4);
+    frame(cx, f.window);
+    assert!(!f.view.read_with(cx, |view, _| view.recorder.is_playing()));
+    // A line without such words says so.
+    press(cx, f.window, &["down", "s"]);
+    assert!(message(cx, &f.view).contains("no words listed"));
+}
+
+#[gpui_kit::test]
+fn space_records_at_once_while_words_are_said(cx: &mut TestAppContext) {
+    let f = open_with_words(cx);
+    f.media.set_now(200.0);
+    press(cx, f.window, &["s"]);
+    wait_until_said(cx, &f);
+    press(cx, f.window, &["space"]);
+    assert!(f.view.read_with(cx, |view, _| view.recorder.is_recording()));
+    // S does nothing during a take.
+    press(cx, f.window, &["s"]);
+    assert!(f.view.read_with(cx, |view, _| view.recorder.is_recording()
+        && view.preparing.is_none()));
+    press(cx, f.window, &["space"]);
+}
+
+#[gpui_kit::test]
+fn words_still_being_prepared_are_not_said_over_a_take(cx: &mut TestAppContext) {
+    let f = open_with_words(cx);
+    press(cx, f.window, &["s", "space"]);
+    assert!(f.view.read_with(cx, |view, _| view.recorder.is_recording()
+        && view.preparing.is_none()));
+    press(cx, f.window, &["space"]);
+}
+
+#[gpui_kit::test]
+fn n_goes_to_the_next_line_without_a_chosen_take(cx: &mut TestAppContext) {
+    let f = open(cx, &[(DEVICE, 48_000)]);
+    let line = |cx: &mut TestAppContext| f.view.read_with(cx, |view, _| view.line);
+    let count = f
+        .view
+        .read_with(cx, |view, _| view.project.script.lines.len());
+    press(cx, f.window, &["down"]);
+    record_take(cx, &f);
+    press(cx, f.window, &["enter"]);
+    assert_eq!(line(cx), 1, "Enter stays on the line");
+    // From the first line N skips the chosen second one.
+    press(cx, f.window, &["up", "n"]);
+    assert_eq!(line(cx), 2);
+    // After the last line it starts again.
+    for _ in 3..count {
+        press(cx, f.window, &["down"]);
+    }
+    press(cx, f.window, &["n"]);
+    assert_eq!(line(cx), 0);
+    // Not while a take records.
+    begin(cx, &f, 100.0);
+    press(cx, f.window, &["n"]);
+    assert_eq!(line(cx), 0);
+    press(cx, f.window, &["space"]);
+}
+
+#[gpui_kit::test]
+fn the_window_opens_at_the_first_line_left_to_choose(cx: &mut TestAppContext) {
+    let f = open(cx, &[(DEVICE, 48_000)]);
+    record_take(cx, &f);
+    press(cx, f.window, &["enter"]);
+    let dir = f.dir.clone();
+    let again = open_with(cx, &[(DEVICE, 48_000)], |new| {
+        fs::copy(dir.join("takes.jsonl"), new.join("takes.jsonl")).expect("ledger");
+        fs::create_dir_all(new.join("takes/a")).expect("takes");
+        fs::copy(dir.join("takes/a/001.wav"), new.join("takes/a/001.wav")).expect("take");
+    });
+    assert_eq!(again.view.read_with(cx, |view, _| view.line), 1);
+}
+
 #[gpui_kit::test]
 fn mark_start_clamps(cx: &mut TestAppContext) {
     let f = open(cx, &[(DEVICE, 48_000)]);
@@ -5277,7 +5395,7 @@ fn verdict_appears_after_commit(cx: &mut TestAppContext) {
     assert_eq!(
         checked[0].checker,
         format!(
-            "takewise {} whisper ggml-gated.bin pre=hp60+norm",
+            "takewise {} whisper ggml-gated.bin pre=hp60+norm rules=2",
             env!("CARGO_PKG_VERSION")
         )
     );

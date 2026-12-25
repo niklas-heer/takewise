@@ -44,8 +44,94 @@
 //! the words as written in the script or said in the transcript, lowercased
 //! and without punctuation: `second` (not `2nd`), `1,867`, `eighteen
 //! sixty-eight`, `link's`.
+//!
+//! An `'d` is "had" or "would", whichever is heard. The end of a contraction
+//! is easily swallowed or missed: `I'd stayed` heard "I stayed" is one
+//! substitution naming `i'd`, a possible mishearing, never a missing "had".
+//! A lost `n't` changes the meaning and stays a missing `not`.
+//!
+//! What else counts as the same word is up to the project ([`WordRules`]):
+//! in English, British and American spellings (`colour`, `color`), and the
+//! names it lists in `[check] names`, which whisper spells as it hears them,
+//! even in several words (`mauss ul` for `Mossel`), as long as the
+//! spelling sounds like the name. Any other word heard in pieces that sound
+//! like it is one substitution, not extra or missing words.
+
+use std::collections::BTreeSet;
 
 use crate::ledger::{Word, WordDiff, WordDiffKind};
+use crate::project::CheckConfig;
+use crate::pronounce::Pronunciations;
+use crate::{sounds, spelling};
+
+/// The version of the rules that compare a transcript with the script,
+/// written to each check's `checker` (see [`WordRules::tag`]). Raise it when
+/// a change here can give another verdict for the same words: takes checked
+/// by older rules are then checked again from the words they have.
+const RULES: u32 = 2;
+
+/// What the project's `[check]` settings let count as the same word.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordRules {
+    /// The words of the names, normalized; an `'s` is not part of them.
+    names: BTreeSet<String>,
+    /// The names, as [`written`] has them, that `[pronounce]` respells, with
+    /// the respelling: whisper may spell what it says, not the name.
+    says: Vec<(String, String)>,
+    english: bool,
+}
+
+impl Default for WordRules {
+    fn default() -> Self {
+        WordRules::new(&CheckConfig::default(), &Pronunciations::new())
+    }
+}
+
+impl WordRules {
+    /// The rules of a project's `[check]` and `[pronounce]`, whose words are
+    /// names too.
+    pub fn new(config: &CheckConfig, pronounce: &Pronunciations) -> WordRules {
+        WordRules {
+            says: pronounce
+                .iter()
+                .filter_map(|(word, how)| Some((written(&normalize(word)), how.say.clone()?)))
+                .collect(),
+            names: config
+                .names
+                .iter()
+                .chain(pronounce.keys())
+                .flat_map(|name| normalize(name))
+                .filter(Token::is_letters)
+                .map(|token| token.text)
+                .collect(),
+            english: matches!(config.language.as_str(), "en" | "english"),
+        }
+    }
+
+    /// The rules as a check's `checker` names them, `2` or, with names,
+    /// `2+names:1f2e3d4c`, so a changed list is seen.
+    pub fn tag(&self) -> String {
+        if self.names.is_empty() {
+            return RULES.to_string();
+        }
+        // FNV-1a: the tag is stored, so it must not change between builds.
+        let mut hash = 0x811c_9dc5_u32;
+        let says = self.says.iter().flat_map(|(name, say)| [name, say]);
+        for byte in self
+            .names
+            .iter()
+            .chain(says)
+            .flat_map(|text| text.bytes().chain([0]))
+        {
+            hash = (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193);
+        }
+        format!("{RULES}+names:{hash:08x}")
+    }
+
+    fn is_name(&self, token: &Token) -> bool {
+        self.names.contains(&token.text)
+    }
+}
 
 const ONES: [&str; 20] = [
     "zero",
@@ -95,6 +181,9 @@ pub struct Token {
     after_break: bool,
     /// A hyphen joins this token to the one before it: "voice-over".
     after_hyphen: bool,
+    /// The end of a contraction, such as the `'d` of "I'd", which belongs
+    /// to the token before it; never the `not` of "don't".
+    contracted: bool,
     /// The words as written or said, lowercased and without punctuation,
     /// which diffs name: `second`, `1,867`, `eighteen sixty-eight`, `$5`.
     written: String,
@@ -111,6 +200,7 @@ impl Token {
             apostrophe,
             after_break: false,
             after_hyphen: false,
+            contracted: false,
             written: String::new(),
         };
         token.written = token.display();
@@ -128,6 +218,11 @@ impl Token {
 
     fn is_plain(&self, text: &str) -> bool {
         self.apostrophe == Apostrophe::None && self.text == text
+    }
+
+    /// Whether the token is a word of letters, with an `'s` or without.
+    fn is_letters(&self) -> bool {
+        !self.text.is_empty() && self.text.chars().all(char::is_alphabetic)
     }
 
     fn is_plain_word(&self) -> bool {
@@ -169,6 +264,9 @@ fn same(expected: &Token, heard: &Token) -> bool {
     {
         return true;
     }
+    if is_had_or_would(expected, heard) || is_had_or_would(heard, expected) {
+        return true;
+    }
     let stem = expected.text.as_str();
     match (expected.apostrophe, heard.apostrophe) {
         (a, b) if a == b => expected.text == heard.text,
@@ -181,6 +279,15 @@ fn same(expected: &Token, heard: &Token) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether `short` is a contracted `'d` and `full` a word it stands for.
+fn is_had_or_would(short: &Token, full: &Token) -> bool {
+    short.contracted
+        && short.text == CONTRACTED_D
+        && ["had", "would", "did"]
+            .iter()
+            .any(|word| full.is_plain(word))
 }
 
 /// Whether `decimal` is the clock time `time` written with a point, as
@@ -285,6 +392,10 @@ fn pair_is_one(first: &Token, second: &Token, one: &Token) -> Option<Join> {
         });
     if contracted || spelled || full_hour {
         return Some(Join::Same);
+    }
+    // "I'd" heard "I": the ending was swallowed or missed.
+    if second.contracted && first.is_plain(&one.text) && one.is_plain_word() {
+        return Some(Join::Compound);
     }
     let joined = one.text.len() == first.text.len() + second.text.len()
         && one.text.starts_with(&first.text)
@@ -1123,8 +1234,11 @@ const SUFFIXES: [(&str, &str); 6] = [
     ("'ve", "have"),
     ("'ll", "will"),
     ("'m", "am"),
-    ("'d", "would"),
+    ("'d", CONTRACTED_D),
 ];
+
+/// The `'d` of "I'd", which is "had" as often as "would".
+const CONTRACTED_D: &str = "'d";
 
 fn expand_contraction(token: &str, out: &mut Vec<Token>) {
     let special: Option<&[&str]> = match token {
@@ -1143,7 +1257,15 @@ fn expand_contraction(token: &str, out: &mut Vec<Token>) {
             && !stem.is_empty()
         {
             out.push(Token::plain(stem));
-            out.push(Token::plain(word));
+            out.push(if suffix == "n't" {
+                Token::plain(word)
+            } else {
+                Token {
+                    contracted: true,
+                    written: suffix.to_owned(),
+                    ..Token::plain(word)
+                }
+            });
             return;
         }
     }
@@ -1286,7 +1408,7 @@ struct Heard {
 /// and substituted tokens; for a missing token it is the end of the heard
 /// word before it, or the start of the first heard word when nothing was
 /// heard before it, or `None` when nothing was heard at all.
-pub fn align(expected: &[Token], heard: &[Word]) -> Vec<WordDiff> {
+pub fn align(expected: &[Token], heard: &[Word], rules: &WordRules) -> Vec<WordDiff> {
     let texts: Vec<&str> = heard.iter().map(|word| word.text.as_str()).collect();
     let heard: Vec<Heard> = normalize_parts(&texts)
         .into_iter()
@@ -1301,6 +1423,7 @@ pub fn align(expected: &[Token], heard: &[Word]) -> Vec<WordDiff> {
     Alignment {
         expected,
         heard: &heard,
+        rules,
     }
     .diffs()
 }
@@ -1309,7 +1432,11 @@ pub fn align(expected: &[Token], heard: &[Word]) -> Vec<WordDiff> {
 struct Alignment<'a> {
     expected: &'a [Token],
     heard: &'a [Heard],
+    rules: &'a WordRules,
 }
+
+/// The most tokens of one side that [`Alignment::group`] takes together.
+const GROUP: usize = 3;
 
 impl Alignment<'_> {
     /// Two expected tokens heard as one, ending at expected[i - 1] and
@@ -1361,7 +1488,104 @@ impl Alignment<'_> {
     }
 
     fn matches(&self, i: usize, j: usize) -> bool {
-        same(&self.expected[i - 1], &self.heard[j - 1].token)
+        self.same(&self.expected[i - 1], &self.heard[j - 1].token)
+            || self.is_name_heard(&self.expected[i - 1..i], &self.heard[j - 1..j])
+    }
+
+    /// [`same`] or, in English, another spelling of the word.
+    fn same(&self, expected: &Token, heard: &Token) -> bool {
+        same(expected, heard)
+            || (self.rules.english
+                && expected.apostrophe == heard.apostrophe
+                && spelling::is_same_word(&expected.text, &heard.text))
+    }
+
+    /// Whether `expected` is a listed name (or several) and `heard` another
+    /// spelling of its sound, but not another name of the list.
+    fn is_name_heard(&self, expected: &[Token], heard: &[Heard]) -> bool {
+        expected.iter().all(|e| self.rules.is_name(e))
+            && heard.iter().all(|h| h.token.is_letters())
+            && !heard.iter().any(|h| self.rules.is_name(&h.token))
+            && self
+                .spellings(expected)
+                .iter()
+                .any(|name| sounds::is_same_name(name, &written(tokens_of(heard))))
+    }
+
+    /// The tokens as written and, for a name `[pronounce]` respells, as said.
+    fn spellings(&self, expected: &[Token]) -> Vec<String> {
+        let name = written(expected);
+        let said = self.rules.says.iter().filter(|(word, _)| *word == name);
+        let mut spellings: Vec<String> = said.map(|(_, say)| say.clone()).collect();
+        spellings.push(name);
+        spellings
+    }
+
+    /// The last `n` expected tokens before `i` against the last `m` heard
+    /// before `j`, one side at least of several: a name heard in other
+    /// pieces, or one word in pieces (or in one piece, several) that sound
+    /// like it, which is reported as one substitution.
+    fn group(&self, i: usize, j: usize, n: usize, m: usize) -> Option<Join> {
+        let (expected, heard) = (
+            self.expected.get(i.checked_sub(n)?..i)?,
+            self.heard.get(j.checked_sub(m)?..j)?,
+        );
+        // A word both sides share is no piece of another: in "the the
+        // house" the repeated word is extra.
+        let shared = expected
+            .iter()
+            .any(|e| heard.iter().any(|h| self.same(e, &h.token)));
+        if shared
+            || expected[1..].iter().any(|e| e.after_break)
+            || !expected.iter().all(Token::is_letters)
+            || !heard.iter().all(|h| h.token.is_letters())
+        {
+            return None;
+        }
+        let alike = |expected: &[Token], heard: &[Heard]| {
+            let heard = written(tokens_of(heard));
+            self.spellings(expected)
+                .iter()
+                .map(|name| sounds::likeness(name, &heard))
+                .fold(0.0, f64::max)
+        };
+        let whole = alike(expected, heard);
+        // Every word must bring the sounds closer: "our" is no part of
+        // Montagu in "our Montague", but an extra word.
+        let idle = |part: f64| part >= whole;
+        if (m > 1 && (idle(alike(expected, &heard[1..])) || idle(alike(expected, &heard[..m - 1]))))
+            || (n > 1
+                && (idle(alike(&expected[1..], heard)) || idle(alike(&expected[..n - 1], heard))))
+        {
+            return None;
+        }
+        if self.is_name_heard(expected, heard) {
+            return Some(Join::Same);
+        }
+        ((n == 1 || m == 1) && whole >= sounds::ALIKE).then_some(Join::Compound)
+    }
+
+    /// Every way the last tokens before `i` and `j` stand for each other
+    /// other than one for one: how many expected and heard tokens, and how
+    /// they join. The first that fits wins.
+    fn joins(&self, i: usize, j: usize) -> Vec<(usize, usize, Join)> {
+        let mut found = Vec::new();
+        if self.three_heard_as_two(i, j) {
+            found.push((3, 2, Join::Same));
+        }
+        if self.two_heard_as_three(i, j) {
+            found.push((2, 3, Join::Same));
+        }
+        found.extend(self.two_heard_as_one(i, j).map(|join| (2, 1, join)));
+        found.extend(self.one_heard_as_two(i, j).map(|join| (1, 2, join)));
+        for n in 1..=GROUP {
+            for m in 1..=GROUP {
+                if n + m > 2 {
+                    found.extend(self.group(i, j, n, m).map(|join| (n, m, join)));
+                }
+            }
+        }
+        found
     }
 
     /// cost[i][j]: the distance between expected[..i] and heard[..j].
@@ -1380,17 +1604,8 @@ impl Alignment<'_> {
                 let mut best = (cost[i - 1][j - 1] + differs)
                     .min(cost[i - 1][j] + 1)
                     .min(cost[i][j - 1] + 1);
-                if let Some(join) = self.two_heard_as_one(i, j) {
-                    best = best.min(cost[i - 2][j - 1] + join_cost(join));
-                }
-                if let Some(join) = self.one_heard_as_two(i, j) {
-                    best = best.min(cost[i - 1][j - 2] + join_cost(join));
-                }
-                if self.three_heard_as_two(i, j) {
-                    best = best.min(cost[i - 3][j - 2]);
-                }
-                if self.two_heard_as_three(i, j) {
-                    best = best.min(cost[i - 2][j - 3]);
+                for (n, m, join) in self.joins(i, j) {
+                    best = best.min(cost[i - n][j - m] + join_cost(join));
                 }
                 cost[i][j] = best;
             }
@@ -1404,52 +1619,21 @@ impl Alignment<'_> {
         let mut diffs = Vec::new();
         let (mut i, mut j) = (expected.len(), heard.len());
         while i > 0 || j > 0 {
-            if self.three_heard_as_two(i, j) && cost[i][j] == cost[i - 3][j - 2] {
-                i -= 3;
-                j -= 2;
-                continue;
-            }
-            if self.two_heard_as_three(i, j) && cost[i][j] == cost[i - 2][j - 3] {
-                i -= 2;
-                j -= 3;
-                continue;
-            }
-            if let Some(join) = self.two_heard_as_one(i, j)
-                && cost[i][j] == cost[i - 2][j - 1] + join_cost(join)
+            if let Some((n, m, join)) = self
+                .joins(i, j)
+                .into_iter()
+                .find(|&(n, m, join)| cost[i][j] == cost[i - n][j - m] + join_cost(join))
             {
                 if join == Join::Compound {
                     diffs.push(WordDiff {
                         kind: WordDiffKind::Substituted,
-                        expected: Some(format!(
-                            "{} {}",
-                            expected[i - 2].written,
-                            expected[i - 1].written
-                        )),
-                        heard: Some(heard[j - 1].token.written.clone()),
-                        at: Some(heard[j - 1].start),
+                        expected: Some(written(&expected[i - n..i])),
+                        heard: Some(written(tokens_of(&heard[j - m..j]))),
+                        at: Some(heard[j - m].start),
                     });
                 }
-                i -= 2;
-                j -= 1;
-                continue;
-            }
-            if let Some(join) = self.one_heard_as_two(i, j)
-                && cost[i][j] == cost[i - 1][j - 2] + join_cost(join)
-            {
-                if join == Join::Compound {
-                    diffs.push(WordDiff {
-                        kind: WordDiffKind::Substituted,
-                        expected: Some(expected[i - 1].written.clone()),
-                        heard: Some(format!(
-                            "{} {}",
-                            heard[j - 2].token.written,
-                            heard[j - 1].token.written
-                        )),
-                        at: Some(heard[j - 2].start),
-                    });
-                }
-                i -= 1;
-                j -= 2;
+                i -= n;
+                j -= m;
                 continue;
             }
             if i > 0 && j > 0 {
@@ -1495,6 +1679,22 @@ impl Alignment<'_> {
     }
 }
 
+/// Tokens as diffs name them: words with spaces, a contraction in one.
+fn written<'a>(tokens: impl IntoIterator<Item = &'a Token>) -> String {
+    let mut out = String::new();
+    for token in tokens {
+        if !out.is_empty() && !token.contracted {
+            out.push(' ');
+        }
+        out.push_str(&token.written);
+    }
+    out
+}
+
+fn tokens_of(heard: &[Heard]) -> impl Iterator<Item = &Token> {
+    heard.iter().map(|h| &h.token)
+}
+
 /// What a join of two tokens with one costs in the alignment: nothing for
 /// the same words, a substitution for a compound.
 fn join_cost(join: Join) -> usize {
@@ -1508,6 +1708,145 @@ fn join_cost(join: Join) -> usize {
 mod tests {
     use super::*;
     use crate::ledger::WordDiffKind;
+
+    /// [`super::align`] by the rules of a new project.
+    fn align(expected: &[Token], heard: &[Word]) -> Vec<WordDiff> {
+        super::align(expected, heard, &WordRules::default())
+    }
+
+    fn with_names(names: &[&str]) -> WordRules {
+        WordRules::new(
+            &CheckConfig {
+                names: names.iter().map(|&name| name.to_owned()).collect(),
+                ..CheckConfig::default()
+            },
+            &Pronunciations::new(),
+        )
+    }
+
+    /// The differences as `expected>heard`, `-missing` and `+extra`.
+    fn named(script: &str, said: &str, rules: &WordRules) -> Vec<String> {
+        super::align(&normalize(script), &heard(said), rules)
+            .into_iter()
+            .map(|diff| match (diff.expected, diff.heard) {
+                (Some(expected), Some(heard)) => format!("{expected}>{heard}"),
+                (Some(expected), None) => format!("-{expected}"),
+                (None, Some(heard)) => format!("+{heard}"),
+                (None, None) => String::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_contracted_d_is_had_or_would() {
+        let rules = WordRules::default();
+        for said in ["I'd stayed up", "I had stayed up", "I would stayed up"] {
+            assert_eq!(named("I'd stayed up", said, &rules), tokens(""), "{said}");
+            assert_eq!(named(said, "I'd stayed up", &rules), tokens(""), "{said}");
+        }
+        assert_eq!(named("I had to go", "I would to go", &rules), ["had>would"]);
+        assert_eq!(
+            named("Where'd they go", "Where did they go", &rules),
+            tokens("")
+        );
+    }
+
+    #[test]
+    fn a_swallowed_contraction_is_a_mishearing_and_names_the_contraction() {
+        let rules = WordRules::default();
+        assert_eq!(named("I'd stayed up", "I stayed up", &rules), ["i'd>i"]);
+        assert_eq!(named("I stayed up", "I'd stayed up", &rules), ["i>i'd"]);
+        assert_eq!(named("They're here", "They here", &rules), ["they're>they"]);
+        // Two words written out, or a lost "not", are missing as before.
+        assert_eq!(named("I had stayed", "I stayed", &rules), ["-had"]);
+        assert_eq!(named("I don't go", "I do go", &rules), ["-not"]);
+    }
+
+    #[test]
+    fn british_and_american_spellings_match_in_english() {
+        let (script, said) = (
+            "Our neighbours' favourite colour",
+            "Our neighbors' favorite color",
+        );
+        assert_eq!(named(script, said, &WordRules::default()), tokens(""));
+        let german = WordRules::new(
+            &CheckConfig {
+                language: "de".to_owned(),
+                ..CheckConfig::default()
+            },
+            &Pronunciations::new(),
+        );
+        assert_eq!(named("schön", "schon", &german), ["schön>schon"]);
+    }
+
+    #[test]
+    fn a_listed_name_matches_what_sounds_like_it() {
+        let rules = with_names(&["Knysna", "Mossel", "Klein Hoek Kloof", "Sigurd", "Astrid"]);
+        for (script, said) in [
+            ("On to Knysna.", "On to Neissner."),
+            ("Mossel Bay again", "Mauss Ul Bay again"),
+            ("Up Klein Hoek Kloof", "Up Kleinhuck Kluf"),
+            ("Sigurd's house", "Sigert's house"),
+        ] {
+            assert_eq!(named(script, said, &rules), tokens(""), "{said}");
+        }
+        assert_eq!(
+            named("Sigurd waved", "Astrid waved", &rules),
+            ["sigurd>astrid"]
+        );
+        assert_eq!(
+            named("Sigurd waved", "Table waved", &rules),
+            ["sigurd>table"]
+        );
+        assert_eq!(
+            named("Sigurd's house", "Sigert house", &rules),
+            ["sigurd's>sigert"]
+        );
+        assert_eq!(named("On to Knysna now", "On to now", &rules), ["-knysna"]);
+        assert_eq!(named("On to Knysna", "On to to Neissner", &rules), ["+to"]);
+        assert_eq!(named("To Sigurd", "To our Sigert", &rules), ["+our"]);
+    }
+
+    #[test]
+    fn a_word_with_a_pronunciation_matches_what_sounds_like_it() {
+        let table: Pronunciations =
+            toml::from_str("potjiekos = \"POY-kee-koss\"\n\"De Nuy\" = \"duh NAY\"\n").unwrap();
+        let rules = WordRules::new(&CheckConfig::default(), &table);
+        for said in ["a poiki costs", "a poikey kos", "a potjiekos"] {
+            assert_eq!(named("a potjiekos", said, &rules), tokens(""), "{said}");
+        }
+        assert_eq!(named("at De Nuy", "at Dunay", &rules), tokens(""));
+        assert_eq!(
+            named("a potjiekos", "a sandwich", &rules),
+            ["potjiekos>sandwich"]
+        );
+        // Another way to say it is another rule.
+        assert_ne!(rules.tag(), with_names(&["potjiekos", "De Nuy"]).tag());
+    }
+
+    #[test]
+    fn a_word_heard_in_pieces_is_one_mishearing() {
+        let rules = WordRules::default();
+        assert_eq!(
+            named("Skyjo again", "Sky Joe again", &rules),
+            ["skyjo>sky joe"]
+        );
+        assert_eq!(named("near De Nuy", "near Dunay", &rules), ["de nuy>dunay"]);
+        // Words of their own stay extra or missing.
+        assert_eq!(named("the house", "the the house", &rules), ["+the"]);
+        assert_eq!(named("the house", "the big house", &rules), ["+big"]);
+        assert_eq!(named("a very big house", "a big house", &rules), ["-very"]);
+    }
+
+    #[test]
+    fn the_tag_changes_with_the_names_and_only_with_them() {
+        let plain = WordRules::default().tag();
+        let one = with_names(&["Knysna", "Paarl"]).tag();
+        assert_eq!(one, with_names(&["paarl", "Knysna", "Knysna"]).tag());
+        assert_ne!(one, with_names(&["Knysna"]).tag());
+        assert_ne!(one, plain);
+        assert!(!one.contains(' '), "{one}");
+    }
 
     fn tokens(text: &str) -> Vec<String> {
         text.split_whitespace().map(str::to_owned).collect()
@@ -1542,7 +1881,7 @@ mod tests {
         );
         assert_eq!(
             shown("We're, they've, you'll, I'm, she'd"),
-            tokens("we are they have you will i am she would")
+            tokens("we are they have you will i am she 'd")
         );
         assert_eq!(shown("Let's go"), tokens("let us go"));
         assert_eq!(shown("cannot"), tokens("can not"));

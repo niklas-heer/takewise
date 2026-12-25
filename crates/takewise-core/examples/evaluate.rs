@@ -40,6 +40,7 @@ use serde::Deserialize;
 use takewise_core::check::{Transcript, build_checked};
 use takewise_core::speech::Frames;
 use takewise_core::whisper::{Transcriber as _, WhisperCli, keep_within};
+use takewise_core::words::WordRules;
 use takewise_core::words::isolate_annotations;
 use takewise_core::{
     Analysis, CheckConfig, Snapshot, Verdict, Word, analyze, checker, read_take_wav, write_take_wav,
@@ -92,7 +93,7 @@ fn run(path: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
     let lines: Lines = toml::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))?;
     let whisper = WhisperCli::discover(&CheckConfig::default()).map_err(|err| err.to_string())?;
-    let checker_name = checker("evaluate", &whisper.model_name());
+    let checker_name = checker("evaluate", &whisper.model_name(), &WordRules::default());
     let tmp = tempfile::tempdir().map_err(|err| err.to_string())?;
 
     println!("| # | verdict | reasons | speech (s) | breath lead (s) | transcribe (s) | heard |");

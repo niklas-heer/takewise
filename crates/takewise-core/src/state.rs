@@ -10,6 +10,7 @@ use crate::ledger::{
     Checked, EventKind, Judged, Ledger, PassagePiece, Recorded, Snapshot, Verdict,
 };
 use crate::project::Project;
+use crate::pronounce::{Cue, cues};
 use crate::script::{Problem, validate};
 use crate::takes::{TakeRef, interrupted_commit, scan};
 
@@ -41,6 +42,9 @@ pub struct LineState {
     pub start: f64,
     /// The resolved slot end.
     pub end: f64,
+    /// The line's words that `[pronounce]` says how to say, in order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pronounce: Vec<Cue>,
     /// The passage the line belongs to, named by the id of its first line:
     /// consecutive lines less than `[record] passage_gap_s` apart, which
     /// can be recorded in one go.
@@ -245,6 +249,22 @@ fn fold_take(
     (state, rank)
 }
 
+impl State {
+    /// How many lines have a chosen take.
+    pub fn chosen_count(&self) -> usize {
+        self.lines.iter().filter(|l| l.chosen.is_some()).count()
+    }
+
+    /// The next line without a chosen take: the first one after line
+    /// `after`, else the first from the start (`after` itself last), or
+    /// `None` when every line has one.
+    pub fn next_open(&self, after: Option<usize>) -> Option<usize> {
+        let from = after.map_or(0, |line| line + 1);
+        let open = |idx: &usize| self.lines.get(*idx).is_some_and(|l| l.chosen.is_none());
+        (from..self.lines.len()).chain(0..from).find(open)
+    }
+}
+
 /// Folds the ledger over the current script: effective verdicts, staleness,
 /// the proposed and chosen take per line, orphans, problems and notices.
 pub fn fold(project: &Project, ledger: &Ledger) -> State {
@@ -292,6 +312,7 @@ pub fn fold(project: &Project, ledger: &Ledger) -> State {
             text: current.text.clone(),
             start: current.start,
             end: current.end,
+            pronounce: cues(&current.text, &project.config.pronounce),
             passage,
             takes,
             chosen,
@@ -954,6 +975,26 @@ text = "Today we start."
             "{:?}",
             state.problems
         );
+    }
+
+    #[test]
+    fn the_next_open_line_skips_chosen_ones_and_wraps() {
+        let script = "[[line]]\nid = \"a\"\nstart = 1.0\ntext = \"A.\"\n\n[[line]]\nid = \"b\"\nstart = 2.0\ntext = \"B.\"\n\n[[line]]\nid = \"c\"\nstart = 3.0\ntext = \"C.\"\n";
+        let (_tmp, project) = setup(script);
+        for line in ["a", "b", "c"] {
+            recorded(&project, line, 1);
+        }
+        chosen(&project, "b", 1, "narrator");
+        let state = fold_now(&project);
+        assert_eq!(state.chosen_count(), 1);
+        assert_eq!(state.next_open(None), Some(0));
+        assert_eq!(state.next_open(Some(0)), Some(2));
+        assert_eq!(state.next_open(Some(2)), Some(0));
+        chosen(&project, "a", 1, "narrator");
+        assert_eq!(fold_now(&project).next_open(Some(2)), Some(2));
+        chosen(&project, "c", 1, "narrator");
+        let state = fold_now(&project);
+        assert_eq!((state.chosen_count(), state.next_open(Some(1))), (3, None));
     }
 
     #[test]
