@@ -74,12 +74,12 @@ Each line's `passage` names the passage it belongs to, by the id of the passage'
 Give names and foreign words a pronunciation, so the narrator sees it under the line and can hear it with S:
 
 ```sh
-takewise pronounce my-film.takewise Knysna --say "NIZE-nuh" --json
-takewise pronounce my-film.takewise Schnapsidee --voice de --json
-takewise pronounce my-film.takewise "De Nuy" --say "duh NAY" --audio names/de-nuy.wav --json
+takewise pronounce promo.takewise Knysna --say "NIZE-nuh" --json
+takewise pronounce promo.takewise Schnapsidee --voice de --json
+takewise pronounce promo.takewise --json
 ```
 
-Without options the command lists the words and the lines they are in; `--out words.wav` speaks them into a file, `--remove` takes one out. Do not put pronunciations into a line's `note` as well. Check a respelling against a source: a wrong one is read out confidently.
+`--say` is a respelling, read by an English voice. `--voice` is the language of a macOS voice that reads the word as written. `--audio <file>` plays a recording instead. Without options the command lists the words and the lines they are in; `--out words.wav` speaks them into a file, `--remove` takes one out. Do not put pronunciations into a line's `note` as well. Check a respelling against a source: a wrong one is read out confidently.
 
 ## 3. The narrator records
 
@@ -113,7 +113,7 @@ takewise check promo.takewise --json
         "speech": [2.0, 3.0],
         "overrun_s": -3.0,
         "peak_dbfs": -6.4,
-        "checker": "takewise 0.3.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
+        "checker": "takewise 0.4.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
       },
       {
         "line": "close",
