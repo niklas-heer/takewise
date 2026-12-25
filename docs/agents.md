@@ -85,7 +85,7 @@ This opens the recording window in `Takewise.app`; the narrator records one or m
 takewise check promo.takewise --json
 ```
 
-`check` checks every take without a current check (the window usually has already) and prints what it found. A take gets a verdict, `keep`, `listen` or `retake`, with reasons: no speech, clipping, missing, extra or misheard words (named, with times), an overrun of the line's slot, an early start, background noise. The words come from `whisper-cli` without the script as a prompt, so it does not hear what it expects. A `retake` verdict is a finding about the take, not an error: the command still exits 0. Times here (`transcript`, `word_diffs`, `speech`) are seconds from the take's first sample; `overrun_s` is how far the speech ends past the line's slot (negative: before it).
+`check` checks every take without a current check (the window usually has already) and prints what it found. A take gets a verdict, `keep`, `listen` or `retake`, with reasons: no speech, clipping, missing, extra or misheard words (named, with times), an overrun of the line's slot, an early start, background noise. The words come from `whisper-cli` without the script as a prompt, so it does not hear what it expects. It spells names it does not know by ear: list the script's unusual names in `project.toml` as `[check] names = ["Knysna", "Montagu"]`, best before recording, and spellings that sound like them are no findings. A `retake` verdict is a finding about the take, not an error: the command still exits 0. Times here (`transcript`, `word_diffs`, `speech`) are seconds from the take's first sample; `overrun_s` is how far the speech ends past the line's slot (negative: before it).
 
 <!-- output of: takewise check promo.takewise --json -->
 ```json
@@ -103,7 +103,7 @@ takewise check promo.takewise --json
         "speech": [2.0, 3.0],
         "overrun_s": -3.0,
         "peak_dbfs": -6.4,
-        "checker": "takewise 0.3.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm"
+        "checker": "takewise 0.3.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
       },
       {
         "line": "close",

@@ -27,7 +27,7 @@ Takewise records one line at a time against the picture, keeps every take, check
 Takewise is a recording window plus a `takewise` command for everything around it.
 
 1. **Script.** `takewise init` starts a project from the finished film. Its script, `script.toml`, has one entry per line with its start in film time; you write it, or an agent drafts it. Rough starts are fine; you can nudge them while the film plays. A line's *slot* runs from its start to the next line's start (or to an end you set): the time the line has to fit in.
-2. **Record to picture.** `takewise record` opens the window. Press Space: the film plays from 3 s before the line, counts in 3-2-1, and the words fill at an even pace across the slot. Space stops the take; otherwise it ends by itself 1.5 s after the slot.
+2. **Record to picture.** `takewise record` opens the window. Press Space: the film plays from 3 s before the line, counts in 3-2-1, and the words fill across the slot at an even pace that rests at commas and full stops. Space stops the take; otherwise it ends by itself 1.5 s after the slot.
 3. **Checks.** After each take, Takewise compares a local whisper.cpp transcript with the script and flags likely word, timing and sound problems: `keep`, `listen` or `retake`, with the reason. Listen back before choosing.
 4. **Choose.** The hollow star marks the best checked take that isn't a `retake`; Enter chooses a take. Takewise never chooses for you.
 5. **Export.** `takewise export` writes one narration file exactly as long as the film, with each chosen take where it belongs. Line up the file's first sample with the first frame of the cut you imported, in any editor.
@@ -123,7 +123,7 @@ Opened from the Dock or Finder, `Takewise.app` shows a start window instead: **O
 
 <p align="center"><img src="docs/images/recording.png" alt="The recording window during a take of a long line, at 0:48.0 of the film: a REC badge over the ocean and clouds, the slot bar half run out, and the line scrolled up by one row, showing &quot;that run for hundreds of miles. The wind lines them up like waves on a beach,&quot; filled and &quot;one behind the other, all the way to the edge of&quot; still to come, with the next line below. Under the takes, the levels: film at −12 dB, voice at 0 dB." width="830"><br><sub>A long line during a take: it has scrolled up a row, so the current words stay in the middle.</sub></p>
 
-The window shows the film, the line to read, its note for the narrator and the next line. A bar shows the slot running out. A line longer than three rows scrolls with the pace guide. E fixes a line's wording in place. Under the takes, **Levels** sets how loud the film plays and how loud your takes play back with P: drag a slider, or press − and + for the film. A change is heard at once, also during a take, and is saved in `project.toml`.
+The window shows the film, the line to read, its note for the narrator and the next line. A bar shows the slot running out. The line list counts the lines with a chosen take, N goes to the next one without, and a project opens where you left off. A line longer than three rows scrolls with the pace guide. E fixes a line's wording in place. Under the takes, **Levels** sets how loud the film plays and how loud your takes play back with P: drag a slider, or press − and + for the film. A change is heard at once, also during a take, and is saved in `project.toml`.
 
 ### Passages: sentences that run on
 
@@ -142,7 +142,13 @@ Which lines belong together is a rule, not a setting per line: a line joins the 
 
 After each take, on your Mac:
 
-- **Words.** whisper.cpp transcribes the take without being shown the script, so it doesn't hear what it expects. Missing or extra words give `retake`. A word heard differently, such as “dock” for “port”, gives `listen`, because names and numbers are often misheard.
+- **Words.** whisper.cpp transcribes the take without being shown the script, so it doesn't hear what it expects. Missing or extra words give `retake`. A word heard differently, such as “dock” for “port”, gives `listen`, because names and numbers are often misheard. So does a swallowed ending, such as “I” for “I'd”. British and American spellings are the same word. Whisper spells names it doesn't know by ear (“neissner” for Knysna); list them in `project.toml` and a spelling that sounds like the name is no finding, while a missing or different name still is:
+
+  ```toml
+  [check]
+  names = ["Knysna", "Montagu", "Klein Hoek Kloof"]
+  ```
+
 - **Timing.** Speech that ends more than 0.25 s after the slot, or starts more than 0.3 s before the line, gives `retake`.
 - **Sound.** No speech or clipped samples give `retake`. If Whisper marks a cough or another sound inside the speech, Takewise flags the take with `listen`; so does a voice less than 30 dB above the background noise, measured in the take's pre-roll before you speak.
 
@@ -225,6 +231,7 @@ To place each take on its own instead, see [placing takes one by one](docs/agent
 | M | Set the line's start to the playhead while the film plays (during a take of one line, or P) |
 | E | Edit the line's text (Enter saves, Esc cancels) |
 | ↑ / ↓ | Previous or next line |
+| N | Go to the next line without a chosen take |
 | ← / → | Previous or next take |
 | A | The audio panel: input, channel, output, meters |
 | C | The setup check |
