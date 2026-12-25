@@ -295,6 +295,11 @@ impl Default for RecordConfig {
 pub struct CheckConfig {
     pub whisper_model: String,
     pub language: String,
+    /// Names and other words whisper does not know and spells as it hears
+    /// them: another spelling that sounds like one is no finding (see
+    /// [`crate::words::WordRules`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
 }
 
 impl Default for CheckConfig {
@@ -302,6 +307,7 @@ impl Default for CheckConfig {
         Self {
             whisper_model: "ggml-large-v3-turbo.bin".to_owned(),
             language: "en".to_owned(),
+            names: Vec::new(),
         }
     }
 }

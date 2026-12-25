@@ -243,7 +243,11 @@ fn check_key(project: &Project, models_dir: &Path) -> CheckKey {
     );
     CheckKey {
         model: models_dir.join(&config.whisper_model),
-        checker: tw::checker(env!("CARGO_PKG_VERSION"), &model),
+        checker: tw::checker(
+            env!("CARGO_PKG_VERSION"),
+            &model,
+            &tw::words::WordRules::new(config),
+        ),
         language: config.language.clone(),
     }
 }

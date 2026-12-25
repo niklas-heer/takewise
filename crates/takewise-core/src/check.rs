@@ -35,7 +35,7 @@
 use crate::ledger::{Checked, Reason, Snapshot, Verdict, Word, WordDiff, WordDiffKind};
 use crate::setup::{NOISY_SNR_DB, is_gated};
 use crate::speech::Analysis;
-use crate::words::{align, is_annotation, normalize};
+use crate::words::{WordRules, align, is_annotation, normalize};
 
 /// Speech may end this long after the slot before it is an overrun.
 pub const OVERRUN_TOLERANCE_S: f64 = 0.25;
@@ -112,7 +112,15 @@ pub fn build_checked(
     transcript: &Transcript,
     checker: &str,
 ) -> Checked {
-    build_checked_piece(snapshot, line_offset_s, analysis, transcript, checker, None)
+    build_checked_piece(
+        snapshot,
+        line_offset_s,
+        analysis,
+        transcript,
+        checker,
+        None,
+        &WordRules::default(),
+    )
 }
 
 /// [`build_checked`] for a take that may be a piece of a passage: with
@@ -121,7 +129,8 @@ pub fn build_checked(
 /// [`PASSAGE_DRIFT_TOLERANCE_S`] from its line's start gets `passage-drift`,
 /// and a piece beside a cut without a pause gets `passage-boundary` (both
 /// `listen`). `analysis` is then made with the passage's pre-roll floor
-/// (see [`crate::speech::analyze_take`]).
+/// (see [`crate::speech::analyze_take`]). `rules` is what the project counts
+/// as the same word ([`build_checked`] takes a new project's).
 pub fn build_checked_piece(
     snapshot: &Snapshot,
     line_offset_s: f64,
@@ -129,11 +138,12 @@ pub fn build_checked_piece(
     transcript: &Transcript,
     checker: &str,
     piece: Option<PieceContext>,
+    rules: &WordRules,
 ) -> Checked {
     let (heard, sounds) = split_sounds(transcript, analysis.speech);
     let word_diffs = heard
         .as_deref()
-        .map(|spoken| align(&normalize(&snapshot.text), spoken))
+        .map(|spoken| align(&normalize(&snapshot.text), spoken, rules))
         .unwrap_or_default();
     let slot = snapshot.end - snapshot.start;
     let overrun_s = analysis.speech.map(|(_, end)| line_offset_s + end - slot);
@@ -293,7 +303,8 @@ fn background_noise(analysis: &Analysis, speech_level_dbfs: Option<f64>) -> Opti
 }
 
 /// [`build_checked`] for a take whose words were transcribed by an earlier
-/// check against the same text and another slot: the words come from
+/// check against the same text, in another slot or by other word rules: the
+/// words come from
 /// `previous`, and since the sounds whisper annotated are not stored, its
 /// `non-speech-sound` finding (rule 7, from the same audio) carries over.
 /// `None` when `previous` has no words.
@@ -304,6 +315,7 @@ pub fn rebuild_checked(
     previous: &Checked,
     checker: &str,
     piece: Option<PieceContext>,
+    rules: &WordRules,
 ) -> Option<Checked> {
     let words = previous.transcript.clone()?;
     let mut rebuilt = build_checked_piece(
@@ -313,6 +325,7 @@ pub fn rebuild_checked(
         &Transcript::Words(words),
         checker,
         piece,
+        rules,
     );
     if let Some(sound) = previous
         .reasons
@@ -645,6 +658,7 @@ mod tests {
             &words(LINE),
             CHECKER,
             Some(piece),
+            &WordRules::default(),
         )
     }
 
@@ -759,6 +773,7 @@ mod tests {
             &words("Nobody misses a"),
             CHECKER,
             Some(both),
+            &WordRules::default(),
         );
         assert_eq!(checked.verdict, Verdict::Retake);
         assert_eq!(codes(&checked), ["missing-words", "passage-boundary"]);

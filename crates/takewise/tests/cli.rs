@@ -1015,7 +1015,7 @@ fn cli_check_reports_verdicts_json() {
     assert_eq!(
         first["checker"],
         format!(
-            "takewise {} whisper ggml-large-v3-turbo.bin pre=hp60+norm",
+            "takewise {} whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2",
             env!("CARGO_PKG_VERSION")
         )
     );

@@ -24,7 +24,9 @@ pub mod run_check;
 pub mod script;
 pub mod session;
 pub mod setup;
+pub mod sounds;
 pub mod speech;
+pub mod spelling;
 pub mod state;
 pub mod takes;
 #[cfg(test)]

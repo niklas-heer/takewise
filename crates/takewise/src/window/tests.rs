@@ -5277,7 +5277,7 @@ fn verdict_appears_after_commit(cx: &mut TestAppContext) {
     assert_eq!(
         checked[0].checker,
         format!(
-            "takewise {} whisper ggml-gated.bin pre=hp60+norm",
+            "takewise {} whisper ggml-gated.bin pre=hp60+norm rules=2",
             env!("CARGO_PKG_VERSION")
         )
     );

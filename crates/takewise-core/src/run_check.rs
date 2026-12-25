@@ -24,23 +24,43 @@ use crate::project::Project;
 use crate::speech::analyze_take;
 use crate::takes::{TakeRef, read_take_wav};
 use crate::whisper::{PREPROCESSING, Transcriber, WhisperCli, keep_within};
+use crate::words::WordRules;
 
 /// The `checker` field of a `checked` event: the Takewise version, the
-/// whisper model and how the audio is prepared before transcription (see
-/// [`PREPROCESSING`]), such as `takewise 0.1.0 whisper
-/// ggml-large-v3-turbo.bin pre=hp60+norm`.
-pub fn checker(version: &str, model: &str) -> String {
-    format!("takewise {version} whisper {model} pre={PREPROCESSING}")
+/// whisper model, how the audio is prepared before transcription (see
+/// [`PREPROCESSING`]) and the rules that compared the words (see
+/// [`WordRules::tag`]), such as `takewise 0.4.0 whisper
+/// ggml-large-v3-turbo.bin pre=hp60+norm rules=2`.
+pub fn checker(version: &str, model: &str, rules: &WordRules) -> String {
+    format!(
+        "takewise {version} whisper {model} pre={PREPROCESSING} rules={}",
+        rules.tag()
+    )
 }
 
-/// What a check's words depend on, from its `checker`: the model and the
-/// preprocessing, `none` for a checker from before it was named.
-fn transcription_key(checker: &str) -> Option<(&str, &str)> {
-    let (_, rest) = checker.split_once(" whisper ")?;
-    Some(match rest.split_once(" pre=") {
-        Some((model, pre)) => (model, pre),
-        None => (rest, "none"),
-    })
+/// What a check's findings on the words depend on, from its `checker`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CheckedBy<'a> {
+    /// The whisper model's file name.
+    model: &'a str,
+    /// The preprocessing, `none` for a checker from before it was named.
+    pre: &'a str,
+    /// The word rules, `1` for a checker from before they were named.
+    rules: &'a str,
+}
+
+impl<'a> CheckedBy<'a> {
+    fn parse(checker: &'a str) -> Option<CheckedBy<'a>> {
+        let (_, rest) = checker.split_once(" whisper ")?;
+        let (rest, rules) = rest.split_once(" rules=").unwrap_or((rest, "1"));
+        let (model, pre) = rest.split_once(" pre=").unwrap_or((rest, "none"));
+        Some(CheckedBy { model, pre, rules })
+    }
+
+    /// Whether the two hear the same words in the same audio.
+    fn transcribes_like(&self, other: &CheckedBy) -> bool {
+        (self.model, self.pre) == (other.model, other.pre)
+    }
 }
 
 /// Checks one recorded take against its line as the script has it now and
@@ -71,8 +91,9 @@ pub fn check_take(
     let passage = recorded.passage.as_ref();
     let analysis = analyze_take(&samples, rate, project.config.record.preroll_s, passage);
     let piece = passage.map(|piece| piece_context(dir, piece));
-    let by = checker(version, &transcriber.model());
-    let reused = moved_slot_check(&ledger, take, &snapshot, &by).and_then(|previous| {
+    let rules = WordRules::new(&project.config.check);
+    let by = checker(version, &transcriber.model(), &rules);
+    let reused = reusable_check(&ledger, take, &snapshot, &by).and_then(|previous| {
         rebuild_checked(
             &snapshot,
             recorded.line_offset_s,
@@ -80,6 +101,7 @@ pub fn check_take(
             previous,
             &by,
             piece,
+            &rules,
         )
     });
     let checked = reused.unwrap_or_else(|| {
@@ -94,6 +116,7 @@ pub fn check_take(
             &transcript,
             &by,
             piece,
+            &rules,
         )
     });
     // A failure exactly like the take's newest check adds nothing: it is
@@ -120,16 +143,17 @@ fn latest_check<'a>(ledger: &'a Ledger, take: &TakeRef) -> Option<&'a Checked> {
 }
 
 /// The take's latest check whose words can stand for a check against
-/// `snapshot`: the same text against another slot, with words transcribed
-/// the way the checker `by` would. `None` when a check against `snapshot`
-/// exists (checking it again transcribes again) or there is no such check.
-fn moved_slot_check<'a>(
+/// `snapshot`: the same text against another slot or by other word rules,
+/// with words transcribed the way the checker `by` would. `None` when a
+/// check against `snapshot` by these rules exists (checking it again
+/// transcribes again) or there is no such check.
+fn reusable_check<'a>(
     ledger: &'a Ledger,
     take: &TakeRef,
     snapshot: &Snapshot,
     by: &str,
 ) -> Option<&'a Checked> {
-    let key = transcription_key(by)?;
+    let by = CheckedBy::parse(by)?;
     let checks: Vec<&Checked> = ledger
         .events
         .iter()
@@ -139,13 +163,17 @@ fn moved_slot_check<'a>(
             _ => None,
         })
         .collect();
-    if checks.iter().any(|c| c.snapshot.matches(snapshot)) {
+    let current = |c: &Checked| {
+        c.snapshot.matches(snapshot)
+            && CheckedBy::parse(&c.checker).is_some_and(|made| made.rules == by.rules)
+    };
+    if checks.iter().any(|c| current(c)) {
         return None;
     }
     checks.into_iter().rev().find(|c| {
         c.snapshot.text == snapshot.text
             && c.transcript.is_some()
-            && transcription_key(&c.checker) == Some(key)
+            && CheckedBy::parse(&c.checker).is_some_and(|made| made.transcribes_like(&by))
     })
 }
 
@@ -154,7 +182,8 @@ fn moved_slot_check<'a>(
 pub struct Unchecked {
     pub take: TakeRef,
     /// It was checked before, but against another text or slot, or its
-    /// words were transcribed by another model or preprocessing.
+    /// words were transcribed by another model or preprocessing, or
+    /// compared by other word rules.
     pub stale: bool,
 }
 
@@ -163,7 +192,8 @@ pub struct Unchecked {
 /// line as it is now, as the fold shows it; it is current when its words
 /// were checked by the configured model (compared by file name, as the
 /// `checker` names it) with the current preprocessing
-/// ([`PREPROCESSING`]). One checked by another model or preprocessing is
+/// ([`PREPROCESSING`]) and compared by the project's word rules
+/// ([`WordRules`]). One checked by another model, preprocessing or rules is
 /// listed (as stale) only while transcription can be set up, so a missing
 /// model never turns its words into a failure. One whose transcription
 /// failed (`words-not-checked`) is
@@ -177,7 +207,11 @@ pub fn unchecked_takes(project: &Project, ledger: &Ledger) -> Vec<Unchecked> {
         project,
         ledger,
         setup.map(|err| err.to_string()).as_deref(),
-        (&project.config.check.whisper_model, PREPROCESSING),
+        CheckedBy {
+            model: &project.config.check.whisper_model,
+            pre: PREPROCESSING,
+            rules: &WordRules::new(&project.config.check).tag(),
+        },
     )
 }
 
@@ -236,20 +270,21 @@ pub fn words_not_checked_takes(project: &Project, ledger: &Ledger) -> Vec<TakeRe
 }
 
 /// [`unchecked_takes`] with why transcription cannot be set up now, `None`
-/// when it can, and the current transcription key (model, preprocessing).
+/// when it can, and what a current check was made by.
 fn select_unchecked(
     project: &Project,
     ledger: &Ledger,
     setup: Option<&str>,
-    current_key: (&str, &str),
+    by: CheckedBy,
 ) -> Vec<Unchecked> {
     // The checker names the model by its file name; the setting may be a path.
-    let (model, pre) = current_key;
-    let model = Path::new(model)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or(model);
-    let current_key = (model, pre);
+    let by = CheckedBy {
+        model: Path::new(by.model)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or(by.model),
+        ..by
+    };
     let mut found = Vec::new();
     for line in &project.script.lines {
         let Some(current) = project.snapshot(&line.id) else {
@@ -283,7 +318,7 @@ fn select_unchecked(
             let outdated = newest.is_some_and(|c| {
                 c.transcript.is_some()
                     && setup.is_none()
-                    && transcription_key(&c.checker) != Some(current_key)
+                    && CheckedBy::parse(&c.checker) != Some(by)
             });
             // A failed transcription leaves `transcript` empty.
             let current_enough =
@@ -318,7 +353,11 @@ mod tests {
     use crate::testutil::{RATE, burst, noise};
 
     /// The transcription key of [`Fake`] and [`Counting`]'s default model.
-    const FAKE: (&str, &str) = ("ggml-fake.bin", PREPROCESSING);
+    const FAKE: CheckedBy = CheckedBy {
+        model: "ggml-fake.bin",
+        pre: PREPROCESSING,
+        rules: "2",
+    };
 
     const SCRIPT: &str =
         "[[line]]\nid = \"hook\"\nstart = 10.0\nend = 13.0\ntext = \"Nobody misses a birthday.\"\n";
@@ -421,12 +460,75 @@ mod tests {
         // Whisper hears a high-passed, normalized copy; checks made before
         // (`pre=none`) are transcribed again.
         assert_eq!(
-            checker("0.1.0", "ggml-large-v3-turbo.bin"),
-            "takewise 0.1.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm"
+            checker("0.1.0", "ggml-large-v3-turbo.bin", &WordRules::default()),
+            "takewise 0.1.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
         );
-        assert_ne!(
-            transcription_key(&checker("0.1.0", "ggml-a.bin")),
-            transcription_key("takewise 0.1.0 whisper ggml-a.bin pre=none")
+        let now = checker("0.1.0", "ggml-a.bin", &WordRules::default());
+        let now = CheckedBy::parse(&now).unwrap();
+        let before = CheckedBy::parse("takewise 0.1.0 whisper ggml-a.bin pre=none").unwrap();
+        assert!(!now.transcribes_like(&before));
+        // Checks from before the rules were named hear the same words, but
+        // are not current.
+        let before = CheckedBy::parse("takewise 0.3.0 whisper ggml-a.bin pre=hp60+norm").unwrap();
+        assert!(now.transcribes_like(&before));
+        assert_ne!(now, before);
+    }
+
+    /// Hears the words as Takewise 0.3.0 did, and only once.
+    struct Once(Mutex<bool>);
+
+    impl Transcriber for Once {
+        fn transcribe(&self, wav: &Path) -> Transcript {
+            let mut heard = self.0.lock().unwrap();
+            assert!(!*heard, "transcribed again");
+            *heard = true;
+            Fake::new().transcribe(wav)
+        }
+        fn model(&self) -> String {
+            "ggml-fake.bin".to_owned()
+        }
+    }
+
+    #[test]
+    fn new_word_rules_check_again_without_transcribing() {
+        let (_tmp, dir) = setup();
+        set_line_field(
+            &dir,
+            "hook",
+            Field::Text("Nobody misses a Bearthdei.".to_owned()),
+            None,
+        )
+        .unwrap();
+        let t = take(&dir);
+        let whisper = Once(Mutex::new(false));
+        let checked = check_take(&dir, &t, &whisper, "0.1.0").unwrap();
+        assert_eq!(checked.verdict, Verdict::Listen, "{:?}", checked.reasons);
+
+        // The narrator lists the name: the take is due again, and its words
+        // are compared anew.
+        let file = dir.join("project.toml");
+        let config = fs::read_to_string(&file).unwrap();
+        let named = config.replace("[check]\n", "[check]\nnames = [\"Bearthdei\"]\n");
+        assert_ne!(config, named);
+        fs::write(&file, named).unwrap();
+        let project = Project::open(&dir).unwrap();
+        let rules = WordRules::new(&project.config.check).tag();
+        let by = CheckedBy {
+            rules: &rules,
+            ..FAKE
+        };
+        assert_eq!(
+            select_unchecked(&project, &read(&dir).unwrap(), None, by),
+            vec![Unchecked {
+                take: t.clone(),
+                stale: true
+            }]
+        );
+        let checked = check_take(&dir, &t, &whisper, "0.1.0").unwrap();
+        assert_eq!(checked.verdict, Verdict::Keep, "{:?}", checked.reasons);
+        assert_eq!(
+            select_unchecked(&project, &read(&dir).unwrap(), None, by),
+            []
         );
     }
 
@@ -440,7 +542,7 @@ mod tests {
         assert_eq!(checked.transcript.as_ref().map(Vec::len), Some(4));
         assert_eq!(
             checked.checker,
-            "takewise 0.1.0 whisper ggml-fake.bin pre=hp60+norm"
+            "takewise 0.1.0 whisper ggml-fake.bin pre=hp60+norm rules=2"
         );
         assert_eq!(checked.snapshot.text, "Nobody misses a birthday.");
         let (start, end) = checked.speech.unwrap();
@@ -658,7 +760,7 @@ mod tests {
         assert_eq!(checked.transcript.as_ref().map(Vec::len), Some(4));
         assert_eq!(
             checked.checker,
-            "takewise 0.1.1 whisper ggml-fake.bin pre=hp60+norm"
+            "takewise 0.1.1 whisper ggml-fake.bin pre=hp60+norm rules=2"
         );
         let project = Project::open(&dir).unwrap();
         assert_eq!(
@@ -711,26 +813,25 @@ mod tests {
     }
 
     #[test]
-    fn transcription_key_names_model_and_preprocessing() {
-        let key = transcription_key;
-        assert_eq!(
-            key("takewise 0.1.0 whisper ggml-a.bin"),
-            Some(("ggml-a.bin", "none"))
-        );
-        assert_eq!(
-            key("takewise 0.1.0 whisper ggml-a.bin pre=hp80+norm"),
-            Some(("ggml-a.bin", "hp80+norm"))
-        );
-        // Another preprocessing or model transcribes again.
-        assert_ne!(
-            key("takewise 0.1.0 whisper ggml-a.bin pre=hp80+norm"),
-            key("takewise 0.1.0 whisper ggml-a.bin")
-        );
-        assert_eq!(
-            key(&checker("0.1.0", "ggml-a.bin")),
-            Some(("ggml-a.bin", PREPROCESSING))
-        );
-        assert_eq!(key("hand-written"), None);
+    fn the_checker_names_model_preprocessing_and_rules() {
+        let by = |model, pre, rules| Some(CheckedBy { model, pre, rules });
+        for (checker, parsed) in [
+            (
+                "takewise 0.1.0 whisper ggml-a.bin",
+                by("ggml-a.bin", "none", "1"),
+            ),
+            (
+                "takewise 0.3.0 whisper ggml-a.bin pre=hp60+norm",
+                by("ggml-a.bin", "hp60+norm", "1"),
+            ),
+            (
+                "takewise 0.4.0 whisper ggml a.bin pre=hp60+norm rules=2+names:1f2e3d4c",
+                by("ggml a.bin", "hp60+norm", "2+names:1f2e3d4c"),
+            ),
+            ("hand-written", None),
+        ] {
+            assert_eq!(CheckedBy::parse(checker), parsed, "{checker}");
+        }
     }
 
     #[test]
@@ -740,23 +841,31 @@ mod tests {
         check_take(&dir, &t, &Fake::new(), "0.1.0").unwrap();
         let project = Project::open(&dir).unwrap();
         let ledger = read(&dir).unwrap();
-        let fake = ("ggml-fake.bin", PREPROCESSING);
-        assert_eq!(select_unchecked(&project, &ledger, None, fake), []);
+        assert_eq!(select_unchecked(&project, &ledger, None, FAKE), []);
         let stale = vec![Unchecked {
             take: t,
             stale: true,
         }];
         // Another model, or another preprocessing, checks it again.
-        let other_model = ("ggml-other.bin", PREPROCESSING);
+        let other_model = CheckedBy {
+            model: "ggml-other.bin",
+            ..FAKE
+        };
         assert_eq!(
             select_unchecked(&project, &ledger, None, other_model),
             stale
         );
-        let other_pre = ("ggml-fake.bin", "hp80+norm");
+        let other_pre = CheckedBy {
+            pre: "hp80+norm",
+            ..FAKE
+        };
         assert_eq!(select_unchecked(&project, &ledger, None, other_pre), stale);
         // `[check] whisper_model` may name the model by a path; the checker
         // names its file.
-        let by_path = ("models/ggml-fake.bin", PREPROCESSING);
+        let by_path = CheckedBy {
+            model: "models/ggml-fake.bin",
+            ..FAKE
+        };
         assert_eq!(select_unchecked(&project, &ledger, None, by_path), []);
         // Not while transcription cannot be set up: checking again would
         // only replace the words with a failure.
