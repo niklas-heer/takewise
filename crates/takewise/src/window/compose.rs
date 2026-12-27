@@ -1,12 +1,12 @@
-//! F and W: playing the film by itself, and writing a new line where it
-//! was stopped. The film plays without a take and without the microphone,
+//! F, W and Shift+M: playing the film by itself, writing a new line where
+//! it was stopped, and setting where a line ends. The film plays without a take and without the microphone,
 //! so a project whose script is still empty can be watched and written.
 
 use gpui_kit::{Context, Window};
-use takewise_core::{self as tw, NewLine, ScriptVersion};
+use takewise_core::{self as tw, Field, NewLine, ScriptVersion};
 
 use super::prompter::timecode;
-use super::{PlayFilm, RecordingWindow, Target, WriteLine};
+use super::{MarkEnd, PlayFilm, RecordingWindow, Target, WriteLine};
 
 /// Why nothing can be recorded in a script without lines, and what to do.
 pub(super) const NO_LINES: &str = "The script has no lines yet. Press F to play the film, and W where a line should start to write it.";
@@ -170,7 +170,18 @@ impl RecordingWindow {
                 if let Some(idx) = self.project.script.position(&added.id) {
                     self.go_to_line(idx, cx);
                 }
-                self.message = Some(saved_note(&added, start));
+                let mut note = saved_note(&added, start);
+                // Its words would fill all the way to the film's end.
+                if self
+                    .project
+                    .script
+                    .lines
+                    .last()
+                    .is_some_and(|last| last.id == added.id && last.end.is_none())
+                {
+                    note.push_str(" Play the film (F) and press ⇧M where it should end.");
+                }
+                self.message = Some(note);
             }
             Err(tw::Error::ScriptChanged) => {
                 self.reload();
@@ -184,6 +195,43 @@ impl RecordingWindow {
                 );
             }
             Err(err) => self.message = Some(format!("Not saved: {err}")),
+        }
+    }
+
+    /// Shift+M: sets the current line's end to the playhead while the film
+    /// plays. An end past the next line's start is saved and said, like a
+    /// line W writes into another's slot; a running take goes on to the
+    /// end it started with.
+    pub(super) fn mark_end(&mut self, _: &MarkEnd, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((id, playhead)) = self.playhead_to_mark("⇧M", "end", cx) else {
+            return;
+        };
+        let film_end = self.project.film_duration();
+        let end = ((playhead * 1000.0).round() / 1000.0).min(film_end);
+        let Some(line) = self.project.script.lines.get(self.line) else {
+            return;
+        };
+        if end <= line.start {
+            self.message = Some(format!(
+                "Not saved: {id} starts at {}, and its end must come after that. Press ⇧M later in the film.",
+                timecode(line.start)
+            ));
+            return;
+        }
+        let version = self.version;
+        let what = format!("end {end:.3} s");
+        if !self.write_field(&id, Field::End(Some(end)), &what, &version, "Try again.") {
+            return;
+        }
+        let Some(idx) = self.project.script.position(&id) else {
+            return;
+        };
+        let overlaps = self.project.script.overlaps(idx, film_end);
+        if !overlaps.is_empty() {
+            self.message = Some(format!(
+                "Saved {id}: {what}. Its slot overlaps the slot of {}; change an end or a start if that is not meant.",
+                overlaps.join(" and ")
+            ));
         }
     }
 }

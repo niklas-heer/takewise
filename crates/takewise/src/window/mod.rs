@@ -77,6 +77,7 @@ gpui_kit::actions!(
         WriteLine,
         SayWords,
         MarkStart,
+        MarkEnd,
         Edit,
         PrevLine,
         NextLine,
@@ -141,10 +142,10 @@ const EDITING: &str = "RecorderEditing";
 /// The key context while the setup check is open: Space and Enter drive it.
 const SETUP: &str = "RecorderSetup";
 /// The keys, along the window's bottom edge.
-const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
+const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · ⇧M mark end · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
 /// The keys while monitoring is unavailable: the monitor volume keys are
 /// not advertised.
-const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · ⇧M mark end · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
 /// How often the input devices are checked while idle.
 const INPUT_CHECK_S: f64 = 2.0;
 /// How often the window looks whether its frames stopped (minimized,
@@ -179,6 +180,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("w", WriteLine, Some(CONTEXT)),
         KeyBinding::new("s", SayWords, Some(CONTEXT)),
         KeyBinding::new("m", MarkStart, Some(CONTEXT)),
+        KeyBinding::new("shift-m", MarkEnd, Some(CONTEXT)),
         KeyBinding::new("e", Edit, Some(CONTEXT)),
         KeyBinding::new("up", PrevLine, Some(CONTEXT)),
         KeyBinding::new("down", NextLine, Some(CONTEXT)),
@@ -1647,24 +1649,7 @@ impl RecordingWindow {
     }
 
     fn mark(&mut self, _: &MarkStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.other_action();
-        cx.notify();
-        if self.recorder.is_recording_passage() {
-            self.message = Some(
-                "M is off during a passage take: its lines keep the slots it started with."
-                    .to_owned(),
-            );
-            return;
-        }
-        let Some(playhead) = self.recorder.playhead_s(&*self.media) else {
-            self.message = Some(
-                "M sets the line's start while the film plays: play it (F), play in context (P) or record (Space)."
-                    .to_owned(),
-            );
-            return;
-        };
-        let Some(id) = self.line_id().map(str::to_owned) else {
-            self.message = Some(compose::NO_LINES.to_owned());
+        let Some((id, playhead)) = self.playhead_to_mark("M", "start", cx) else {
             return;
         };
         let script = &self.project.script;
@@ -1674,6 +1659,35 @@ impl RecordingWindow {
         let version = self.version;
         let what = format!("start {start:.3} s");
         self.write_field(&id, Field::Start(start), &what, &version, "Try again.");
+    }
+
+    /// The current line and the film's playhead, for the key that sets the
+    /// line's `edge` there. Without them the message says why.
+    fn playhead_to_mark(
+        &mut self,
+        key: &str,
+        edge: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, f64)> {
+        self.other_action();
+        cx.notify();
+        if self.recorder.is_recording_passage() {
+            self.message = Some(format!(
+                "{key} is off during a passage take: its lines keep the slots it started with."
+            ));
+            return None;
+        }
+        let Some(playhead) = self.recorder.playhead_s(&*self.media) else {
+            self.message = Some(format!(
+                "{key} sets the line's {edge} while the film plays: play it (F), play in context (P) or record (Space)."
+            ));
+            return None;
+        };
+        let Some(id) = self.line_id().map(str::to_owned) else {
+            self.message = Some(compose::NO_LINES.to_owned());
+            return None;
+        };
+        Some((id, playhead))
     }
 
     /// Writes one field of a line against `version`; a file changed on disk
@@ -2220,6 +2234,7 @@ fn take_actions(
         .on_action(cx.listener(RecordingWindow::write_line))
         .on_action(cx.listener(RecordingWindow::say_words))
         .on_action(cx.listener(RecordingWindow::mark))
+        .on_action(cx.listener(RecordingWindow::mark_end))
         .on_action(cx.listener(RecordingWindow::edit))
         .on_action(cx.listener(RecordingWindow::cancel_edit))
         .on_action(cx.listener(|view, _: &PrevLine, _, cx| view.move_line(-1, cx)))

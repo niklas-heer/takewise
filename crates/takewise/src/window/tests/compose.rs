@@ -1,4 +1,5 @@
-//! F and W: the film by itself, and writing new lines.
+//! F, W and Shift+M: the film by itself, writing new lines and setting
+//! where they end.
 
 use super::*;
 
@@ -188,7 +189,11 @@ fn w_writes_a_line_where_the_film_is(cx: &mut TestAppContext) {
         "the new line is the current one"
     );
     assert_eq!(new_line_at(cx, &f), None);
-    assert_eq!(message(cx, &f.view), "Added the-film-works-fine at 0:11.2.");
+    assert_eq!(
+        message(cx, &f.view),
+        "Added the-film-works-fine at 0:11.2. \
+         Play the film (F) and press ⇧M where it should end."
+    );
     assert!(close(film_now(cx, &f), 9.213), "{}", film_now(cx, &f));
     // The keys work again, for the new line.
     play_film(cx, &f);
@@ -388,6 +393,7 @@ fn an_empty_script_is_watched_and_written_in_the_window(cx: &mut TestAppContext)
         "shift-p",
         "s",
         "m",
+        "shift-m",
         "e",
         "n",
         "up",
@@ -508,4 +514,149 @@ fn f_and_w_are_letters_while_a_text_is_edited_and_off_in_the_setup_check(cx: &mu
         hints.contains("F play the film") && hints.contains("W write a line"),
         "{hints}"
     );
+}
+
+fn end_of(f: &Fixture, id: &str) -> Option<f64> {
+    let script = Project::open(&f.dir).expect("project").script;
+    script.lines[script.position(id).expect("line")].end
+}
+
+#[gpui_kit::test]
+fn shift_m_ends_the_line_where_the_film_is(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    play_film(cx, &f);
+    f.media.set_now(205.5128);
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(end_of(&f, "d"), Some(11.213), "to the millisecond");
+    assert_eq!(start_of(&f.dir, "d"), 8.0, "the start stays");
+    assert_eq!(message(cx, &f.view), "Saved d: end 11.213 s.");
+    assert!(playing(cx, &f), "the film plays on");
+    // Pressed again later, it moves the end.
+    f.media.set_now(206.3);
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(end_of(&f, "d"), Some(12.0));
+    // W then starts the next line there.
+    press(cx, f.window, &["space", "w"]);
+    assert_eq!(new_line_at(cx, &f), Some(12.0));
+}
+
+#[gpui_kit::test]
+fn shift_m_needs_the_film_playing(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    press(cx, f.window, &["shift-m"]);
+    let shown = message(cx, &f.view);
+    assert!(
+        shown.starts_with("⇧M sets the line's end while the film plays"),
+        "{shown}"
+    );
+    // F left the film there, but it does not play.
+    play_film(cx, &f);
+    f.media.set_now(206.3);
+    press(cx, f.window, &["f", "shift-m"]);
+    assert_eq!(script_text(&f), SCRIPT);
+}
+
+#[gpui_kit::test]
+fn shift_m_refuses_an_end_before_the_start(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    play_film(cx, &f);
+    // In the pre-roll, and on the start itself to the millisecond.
+    for now in [201.3, 202.3003] {
+        f.media.set_now(now);
+        press(cx, f.window, &["shift-m"]);
+        let shown = message(cx, &f.view);
+        assert!(
+            shown.starts_with("Not saved: d starts at 0:08.0, and its end must come after"),
+            "{shown}"
+        );
+        assert_eq!(script_text(&f), SCRIPT);
+    }
+}
+
+#[gpui_kit::test]
+fn shift_m_past_the_next_start_is_saved_and_said(cx: &mut TestAppContext) {
+    let f = open(cx, &[(DEVICE, 48_000)]);
+    press(cx, f.window, &["down"]); // b: 1.0, c starts at 1.5
+    play_film(cx, &f);
+    f.media.set_now(201.8); // film 1.5: up to c, no overlap
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(message(cx, &f.view), "Saved b: end 1.500 s.");
+    f.media.set_now(202.3); // film 2.0
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(end_of(&f, "b"), Some(2.0));
+    let shown = message(cx, &f.view);
+    assert!(
+        shown.starts_with("Saved b: end 2.000 s. Its slot overlaps the slot of c;"),
+        "{shown}"
+    );
+    assert_eq!(start_of(&f.dir, "c"), 1.5, "c is not changed");
+    assert_eq!(end_of(&f, "c"), None);
+}
+
+#[gpui_kit::test]
+fn shift_m_is_refused_when_the_script_changed_on_disk(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    play_film(cx, &f);
+    f.media.set_now(206.3);
+    tw::set_line_field(&f.dir, "c", Field::Text("Agent text.".to_owned()), None).expect("edit");
+    let theirs = script_text(&f);
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(script_text(&f), theirs, "nothing is written");
+    let shown = message(cx, &f.view);
+    assert!(shown.contains("changed on disk"), "{shown}");
+    // The window reloaded, so it works now, beside the other edit.
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(end_of(&f, "d"), Some(12.0));
+    assert!(script_text(&f).contains("Agent text."));
+}
+
+#[gpui_kit::test]
+fn shift_m_during_a_take_leaves_the_take_running(cx: &mut TestAppContext) {
+    let f = on_d(cx, |dir| {
+        tw::set_line_field(dir, "d", Field::End(Some(14.0)), None).expect("end");
+    });
+    begin(cx, &f, 100.0);
+    let zero = {
+        let now = 104.0;
+        f.media.set_now(now);
+        now - film_now(cx, &f)
+    };
+    f.media.set_now(zero + 10.0);
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(end_of(&f, "d"), Some(10.0));
+    // Past the new end and its tail, the take goes on to the end it
+    // started with.
+    f.media.set_now(zero + 13.0);
+    frame(cx, f.window);
+    f.view.read_with(cx, |view, _| {
+        assert!(view.recorder.is_recording());
+        let reading = view.prompter_line().expect("the line being read");
+        assert_eq!(reading.end, 14.0, "the pace stays as well");
+    });
+    press(cx, f.window, &["space"]);
+    assert_eq!(recorded(&f.dir).len(), 1);
+}
+
+#[gpui_kit::test]
+fn shift_m_works_while_a_take_is_played(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    record_take(cx, &f);
+    f.media.set_now(200.0);
+    press(cx, f.window, &["p"]);
+    frame(cx, f.window);
+    f.media.set_now(203.3); // film 9.0
+    press(cx, f.window, &["shift-m"]);
+    assert_eq!(end_of(&f, "d"), Some(9.0));
+}
+
+#[gpui_kit::test]
+fn w_names_shift_m_only_for_an_open_last_line(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    press(cx, f.window, &["up"]); // c: 1.5, d starts at 8.0
+    play_film(cx, &f);
+    f.media.set_now(205.3); // film 5.0
+    press(cx, f.window, &["w"]);
+    type_text(cx, &f, "In between.");
+    press(cx, f.window, &["enter"]);
+    assert_eq!(message(cx, &f.view), "Added in-between at 0:05.0.");
 }
