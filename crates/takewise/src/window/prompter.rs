@@ -246,8 +246,6 @@ impl Prompter<'_> {
             .into_any_element()
     }
 
-    /// The prompter, and the layout of the current line's text (read on
-    /// the next frame to find the row of the current word).
     /// Why nothing can be recorded. A script without lines is where a
     /// project begins, so that is said as the next step, and not at all
     /// once the first line is being written.
@@ -271,6 +269,8 @@ impl Prompter<'_> {
         })
     }
 
+    /// The prompter, and the layout of the current line's text (read on
+    /// the next frame to find the row of the current word).
     pub fn render(self) -> (AnyElement, Option<TextLayout>) {
         let status = self.status();
         let (filled, text) = self.reading.map_or((0, String::new()), |line| {
