@@ -1332,10 +1332,9 @@ fn doctor_reports_checks() {
     let input = checks.iter().find(|c| c["name"] == "input").unwrap();
     assert_eq!(input["ok"], false, "{input}");
     assert!(
-        input["detail"]
-            .as_str()
-            .unwrap()
-            .contains("No input device chosen"),
+        input["detail"].as_str().unwrap().contains(
+            "No input device chosen. Pick your microphone in the recording window's audio panel"
+        ),
         "{input}"
     );
     assert!(value["data"]["inputs"].is_array(), "{value}");

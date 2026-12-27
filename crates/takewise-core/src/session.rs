@@ -50,7 +50,7 @@ pub fn check_input(configured: Option<&str>, available: &[AvailableInput]) -> Re
     };
     let Some(name) = configured else {
         return Err(format!(
-            "No input device chosen; set [input] device in project.toml ({names})."
+            "No input device chosen. Pick your microphone in the recording window's audio panel (A opens it; {names})."
         ));
     };
     let Some(input) = available.iter().find(|input| input.name == name) else {
@@ -88,7 +88,11 @@ mod tests {
         assert!(message.contains("MacBook Air Microphone"), "{message}");
 
         let unset = check_input(None, &available);
-        assert!(matches!(can_record(unset), SessionState::Blocked(_)));
+        let SessionState::Blocked(message) = can_record(unset) else {
+            panic!("no chosen device must block recording");
+        };
+        assert!(message.contains("audio panel (A opens it"), "{message}");
+        assert!(message.contains("MacBook Air Microphone"), "{message}");
 
         let slow = check_input(
             Some("MacBook Air Microphone"),

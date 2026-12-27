@@ -965,10 +965,9 @@ impl Recorder {
             .get(idx)
             .ok_or("The script has no lines.")?;
         let input = &project.config.input;
-        let device = input
-            .device
-            .clone()
-            .ok_or("No input device chosen; set [input] device in project.toml.")?;
+        let device = input.device.clone().ok_or(
+            "No input device chosen. Pick your microphone in the audio panel (A opens it).",
+        )?;
         if !self.film_ready(media) {
             return Err("The film is still loading; try again in a moment.".to_owned());
         }
