@@ -245,7 +245,17 @@ The menu bar has **About Takewise**, **Open Project…** (⌘O), **Install Comma
 
 ## Status
 
-0.4.0 is an early release. It accepts how whisper spells the names in your script, shows and speaks how special words are said, and adds a key for the next line without a chosen take. It was measured on 94 lines of synthetic narration for a 20-minute film; a session on a real microphone with this version is still to come. 0.3.0 plays the film and takes through the project's output, recovers a film after the headphones drop out, and added `takewise film` for pointing a project at a new render of its film. 0.2.0 added passages, a setup remembered across projects, and rescue copies; these are tested with simulated devices, synthetic speech and the cut point search run on real takes from the earlier sessions, while a passage read on a real microphone is still to come. The check thresholds were tuned on eight lines of real narration recorded, outside Takewise, for an earlier film, and the clean export was measured on them (−16.0 LUFS, −1.5 dBTP). Since then, two full sessions were recorded in Takewise on a RØDECaster Duo, the voiceovers of two promo films: Focal's (7 lines, 15 takes, on 0.1.1) and Takewise's own (8 lines, 21 takes, on 0.1.2). Both projects name a Bluetooth headset as the output, the setup this README advises against, so a session with wired headphones is still to come. Both clean exports came out slightly short of −16 LUFS (−16.6 and −16.7, at −1.5 dBTP), as the export warned. The Focal session also showed that the count-in couldn't be read over a light film; 0.1.3 puts its digit on a dark plate. Writing lines in the window was tested with simulated devices. F and W also ran once with the real player on a generated film. Automated tests use synthetic speech and simulated devices. Not yet:
+0.5.0 is an early release. You can now write the script in the window: F plays the film, W writes a line where the film is, and M and Shift+M set where a line starts and ends. `takewise script add` adds a line from the command line. Two libraries with security advisories, serde_json and zbus, are updated.
+
+What was tested:
+
+- **Writing lines:** steps 2 and 3 of [the walkthrough](#try-it-on-one-line) were run with the real player on the demo film, without a microphone. Automated tests cover the rest with simulated devices and synthetic speech.
+- **Real microphone:** two full sessions on a RØDECaster Duo, the voiceovers for Focal's promo film (7 lines, 15 takes, on 0.1.1) and Takewise's own (8 lines, 21 takes, on 0.1.2). Both projects name a Bluetooth headset as the output, which this README advises against. Both clean exports came out slightly short of −16 LUFS (−16.6 and −16.7, at −1.5 dBTP), as the export warned. A session with a later version, one with wired headphones and a passage read on a real microphone are still to come.
+- **Checks:** the thresholds were tuned on eight lines of real narration. The matching of names and the pace guide were measured on 94 lines of synthetic narration for a 20-minute film.
+
+Earlier versions: 0.4.0 added name lists, pronunciations and the N key. 0.3.0 added the project's own output, recovery after headphones drop out, and `takewise film`. 0.2.0 added passages, a setup remembered across projects, and rescue copies.
+
+Not yet:
 
 - **Hearing your own voice through Takewise.** Use your interface's direct (hardware) monitoring.
 - **Editing everything about a line in the window.** W writes a new line, E edits its text, M sets its start and Shift+M its end. A line's note, and removing a line, are still changes to `script.toml` (`takewise script set` changes the note).

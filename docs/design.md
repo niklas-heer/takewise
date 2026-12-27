@@ -20,7 +20,7 @@ Takewise is a small macOS app for exactly that job: speak a script over a finish
 
 ## Non-goals for v1
 
-- A script editor beyond writing a new line, fixing a line's text and setting its start and end. Notes and removing a line stay in `script.toml`. (Writing new lines was added after 0.4.0: until then a narrator without an agent had to type `[[line]]` tables with start times.)
+- A script editor beyond writing a new line, fixing a line's text and setting its start and end. Notes and removing a line stay in `script.toml`. (Writing new lines was added in 0.5.0: until then a narrator without an agent had to type `[[line]]` tables with start times.)
 - Waveform editing, mixing, multiple voices or tracks. (Export cleanup, below, is a fixed processing profile, not an effects rack.)
 - Splicing single words into a take. Retakes replace whole lines; long lines are split into two.
 - Judging delivery with an audio model inside Takewise. Agents do that from outside and record it with `takewise judge`.

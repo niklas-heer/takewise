@@ -123,7 +123,7 @@ takewise check promo.takewise --json
         "speech": [2.0, 3.0],
         "overrun_s": -3.0,
         "peak_dbfs": -6.4,
-        "checker": "takewise 0.4.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
+        "checker": "takewise 0.5.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
       },
       {
         "line": "close",
