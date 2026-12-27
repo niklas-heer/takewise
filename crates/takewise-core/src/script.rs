@@ -42,6 +42,26 @@ impl Script {
         self.lines.iter().position(|line| line.id == id)
     }
 
+    /// The ids of the lines whose slots overlap line `idx`'s, in script
+    /// order. A slot without an `end` stops at the next line's start, so
+    /// two slots overlap only where an explicit `end` lies past a later
+    /// line's start.
+    pub fn overlaps(&self, idx: usize, film_duration: f64) -> Vec<String> {
+        let Some(line) = self.lines.get(idx) else {
+            return Vec::new();
+        };
+        let end = self.slot_end(idx, film_duration);
+        self.lines
+            .iter()
+            .enumerate()
+            .filter(|&(other, _)| other != idx)
+            .filter(|&(other, at)| {
+                at.start < end && line.start < self.slot_end(other, film_duration)
+            })
+            .map(|(_, other)| other.id.clone())
+            .collect()
+    }
+
     /// The script's passages: runs of consecutive lines in which each
     /// line's slot ends less than `gap_s` before the next line starts
     /// (`next.start − slot_end(k) < gap_s`), as index ranges in script

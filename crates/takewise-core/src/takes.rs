@@ -959,6 +959,26 @@ pub(crate) fn scan(dir: &Path) -> Result<TakeFiles> {
     Ok(files)
 }
 
+/// The ids of every line that has takes, whether or not it is still in the
+/// script: those the ledger names, those with a take's files under `takes/`
+/// (also what a crash left there, which a repair adopts), and the lines of
+/// the recorded passages, whose takes may still have to be cut.
+pub(crate) fn lines_with_takes(dir: &Path) -> Result<BTreeSet<String>> {
+    let files = scan(dir)?;
+    let mut lines: BTreeSet<String> = ledger::read(dir)?
+        .events
+        .into_iter()
+        .map(|event| event.line)
+        .collect();
+    lines.extend(files.numbered.into_iter().map(|file| file.line));
+    lines.extend(files.partials.iter().filter_map(|path| {
+        let folder = path.parent()?.file_name()?;
+        Some(folder.to_string_lossy().into_owned())
+    }));
+    lines.extend(crate::passage::recorded_lines(dir)?);
+    Ok(lines)
+}
+
 /// How a take's audio file is held.
 pub(crate) enum Hold {
     /// Locked here (released when dropped).

@@ -39,9 +39,9 @@ pub mod words;
 
 pub use check::Transcript;
 pub use edit::{
-    Field, ScriptVersion, Volumes, clear_output_device, refresh_film, script_version,
-    set_calibration, set_export, set_film, set_latency_offset, set_line_field, set_pronunciation,
-    set_route, set_setup, set_volumes,
+    AddedLine, Field, NewLine, ScriptVersion, Volumes, add_line, clear_output_device, refresh_film,
+    script_version, set_calibration, set_export, set_film, set_latency_offset, set_line_field,
+    set_pronunciation, set_route, set_setup, set_volumes,
 };
 pub use error::{Error, Result};
 pub use export::{

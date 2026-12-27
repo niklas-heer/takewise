@@ -994,6 +994,31 @@ fn scan(dir: &Path) -> Result<PassageFiles> {
     Ok(files)
 }
 
+/// The ids of the lines that have a piece of a passage, published or
+/// partial; before a passage is cut, that can be any of its lines. A
+/// sidecar that cannot be read gives no take, so it names none.
+pub(crate) fn recorded_lines(dir: &Path) -> Result<Vec<String>> {
+    let files = scan(dir)?;
+    let published = files
+        .metas
+        .iter()
+        .map(|id| passages_dir(dir).join(format!("{id}.json")));
+    let partial = files
+        .partials
+        .iter()
+        .filter(|path| path.to_string_lossy().ends_with(".json.partial"))
+        .map(|path| dir.join(path));
+    Ok(published
+        .chain(partial)
+        .filter_map(|path| read_sidecar(&path).ok())
+        .flat_map(|passage| {
+            let pieces = passage.cuts.as_ref().map_or(usize::MAX, |c| c.len() + 1);
+            passage.input.lines.into_iter().take(pieces)
+        })
+        .map(|line| line.id)
+        .collect())
+}
+
 /// The partial audio a sidecar names, beside it, when the name is a plain
 /// `.wav.partial` file name.
 fn named_partial_wav(sidecar_path: &Path, passage: &Passage) -> Option<PathBuf> {
@@ -1682,6 +1707,30 @@ text = "Later."
             line: line.to_owned(),
             take,
         }
+    }
+
+    #[test]
+    fn a_new_line_avoids_the_lines_of_a_passage_still_to_be_cut() {
+        use crate::{NewLine, add_line};
+        let (_tmp, dir) = project();
+        // Interrupted, then published: neither has given its takes yet.
+        let (partial, lock) = stream(&dir, &abc(&dir), &spoken());
+        fs::write(dir.join("script.toml"), "").unwrap();
+        let line = |id: &str, start: f64| NewLine {
+            start,
+            text: "Words.".to_owned(),
+            id: Some(id.to_owned()),
+            ..NewLine::default()
+        };
+        let refused = |id: &str| {
+            let err = add_line(&dir, &line(id, 1.0), None).unwrap_err();
+            matches!(err, Error::LineHasTakes(_))
+        };
+        assert!(["a", "b", "c"].into_iter().all(refused));
+        publish_passage(&dir, &partial).unwrap();
+        drop(lock);
+        assert!(["a", "b", "c"].into_iter().all(refused));
+        add_line(&dir, &line("d", 1.0), None).unwrap();
     }
 
     #[test]
