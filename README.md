@@ -26,7 +26,7 @@ Takewise records one line at a time against the picture, keeps every take, check
 
 Takewise is a recording window plus a `takewise` command for everything around it.
 
-1. **Script.** `takewise init` starts a project from the finished film. Its script, `script.toml`, has one entry per line with its start in film time; you write it, or an agent drafts it. Rough starts are fine; you can nudge them while the film plays. A line's *slot* runs from its start to the next line's start (or to an end you set): the time the line has to fit in.
+1. **Script.** `takewise init` starts a project from the finished film. Its script, `script.toml`, has one entry per line with its start in film time. Write the lines in the window while you watch the film, or in the file, or let an agent draft them. Rough starts are fine; you can nudge them while the film plays. A line's *slot* runs from its start to the next line's start (or to an end you set): the time the line has to fit in.
 2. **Record to picture.** `takewise record` opens the window. Press Space: the film plays from 3 s before the line, counts in 3-2-1, and the words fill across the slot at an even pace that rests at commas and full stops. Space stops the take; otherwise it ends by itself 1.5 s after the slot.
 3. **Checks.** After each take, Takewise compares a local whisper.cpp transcript with the script and flags likely word, timing and sound problems: `keep`, `listen` or `retake`, with the reason. Listen back before choosing.
 4. **Choose.** The hollow star marks the best checked take that isn't a `retake`; Enter chooses a take. Takewise never chooses for you.
@@ -57,16 +57,6 @@ Start a project on your own film, an H.264 or HEVC `.mp4` or `.mov` that plays i
 takewise init demo.takewise --film /path/to/your-cut.mp4
 ```
 
-Add a first line to `demo.takewise/script.toml`. `start` and `end` are seconds of film time, so this line's slot runs from 4.0 to 8.0 s. Set them to a stretch of your film with room for the sentence, about four seconds and at least 3 s in so the count-in plays over the picture, and `text` to what you will say there:
-
-```toml
-[[line]]
-id = "first"
-start = 4.0
-end = 8.0
-text = "This is my first line in Takewise."
-```
-
 No footage at hand? Fetch the demo film the screenshots use, NASA's public-domain "Earth Views from the International Space Station" (120 MB), cut it to 60 seconds and start the project on that:
 
 ```sh
@@ -77,16 +67,6 @@ ffmpeg -ss 16 -t 60 -i earth-views.mp4 -c:v libx264 -c:a aac film.mp4
 takewise init demo.takewise --film film.mp4
 ```
 
-On the demo film, add this line instead; from 25.0 to 29.1 s the film shows a capsule docked at the station:
-
-```toml
-[[line]]
-id = "capsule"
-start = 25.0
-end = 29.1
-text = "A capsule waits at its port, ready to bring the crew home."
-```
-
 Open the recording window:
 
 ```sh
@@ -94,11 +74,18 @@ takewise record demo.takewise
 ```
 
 1. **Pick your devices** in the audio panel. It opens by itself on a new project, since no input is chosen yet; A opens it otherwise. Pick your microphone's input (macOS asks for microphone access now), speak, and pick the channel whose meter moves. Then pick the output your headphones are on. If the panel offers **Switch to 48 kHz**, use it. Press A to close the panel.
-2. **Recommended: press C** for the setup check: your voice level, the room tone, and the latency, measured with your headphones held to the microphone. Enter goes on, Space starts each measurement, and Enter finishes. Without it, Space records all the same, but takes are placed without a latency correction and the export skips noise reduction.
-3. **Press Space** to record. The film starts 3 s before the line (`[record] preroll_s`; projects made before 0.1.2 keep 2 s) and counts in 3-2-1; read as the words fill. Space stops the take, or it ends by itself 1.5 s after the slot.
-4. **Wait for the verdict.** "checking…" turns into `keep`, `listen` or `retake`, with the reason.
-5. **Press P** to play the take back with the film. The **Levels** under the takes set how loud the film and your voice play.
-6. **Press R or Enter.** If the check flags a problem you hear on playback, press R and try again; otherwise press Enter to choose it. Then close the window.
+2. **Write your first line.** Press F to play the film, and W where the line should start. The film stops there and an empty field opens. Type what you will say and press Enter. Choose a place at least 3 s into the film, so the count-in plays over the picture, with room for the sentence. On the demo film, press W at about 0:25, where a capsule is docked at the station, and write "A capsule waits at its port, ready to bring the crew home."
+3. **Set where the line ends.** Its slot now runs to the end of the film, and the words would fill across all of it. Leave the window open and set the end in the terminal, in seconds of film time. The line's name is in the list on the right. For the line on the demo film:
+
+   ```sh
+   takewise script set demo.takewise a-capsule-waits-at --end 29.1
+   ```
+
+4. **Recommended: press C** for the setup check: your voice level, the room tone, and the latency, measured with your headphones held to the microphone. Enter goes on, Space starts each measurement, and Enter finishes. Without it, Space records all the same, but takes are placed without a latency correction and the export skips noise reduction.
+5. **Press Space** to record. The film starts 3 s before the line (`[record] preroll_s`; projects made before 0.1.2 keep 2 s) and counts in 3-2-1; read as the words fill. Space stops the take, or it ends by itself 1.5 s after the slot.
+6. **Wait for the verdict.** "checking…" turns into `keep`, `listen` or `retake`, with the reason.
+7. **Press P** to play the take back with the film. The **Levels** under the takes set how loud the film and your voice play.
+8. **Press R or Enter.** If the check flags a problem you hear on playback, press R and try again; otherwise press Enter to choose it. Then close the window.
 
 Then export:
 
@@ -115,7 +102,7 @@ ffmpeg -i film.mp4 -i demo.takewise/export/narration.wav \
 
 `check.mp4` is the film with your narration as its only sound: silent until the slot, then your take over its shot.
 
-Opened from the Dock or Finder, `Takewise.app` shows a start window instead: **Open project…** (⌘O) and your recent projects ([details](docs/reference.md#the-start-window)). Lines are still added in `script.toml`, and export is still the `takewise export` command. [The script format](docs/design.md#project-folder) has the optional fields, such as a `note` for the narrator.
+Opened from the Dock or Finder, `Takewise.app` shows a start window instead: **Open project…** (⌘O) and your recent projects ([details](docs/reference.md#the-start-window)). Export is still the `takewise export` command. [The script format](docs/design.md#project-folder) has the optional fields, such as an `end` or a `note` for the narrator. You can write the whole script in that file, or add one line with `takewise script add`.
 
 ## What it does
 
@@ -123,7 +110,7 @@ Opened from the Dock or Finder, `Takewise.app` shows a start window instead: **O
 
 <p align="center"><img src="docs/images/recording.png" alt="The recording window during a take of a long line, at 0:48.0 of the film: a REC badge over the ocean and clouds, the slot bar half run out, and the line scrolled up by one row, showing &quot;that run for hundreds of miles. The wind lines them up like waves on a beach,&quot; filled and &quot;one behind the other, all the way to the edge of&quot; still to come, with the next line below. Under the takes, the levels: film at −12 dB, voice at 0 dB." width="830"><br><sub>A long line during a take: it has scrolled up a row, so the current words stay in the middle.</sub></p>
 
-The window shows the film, the line to read, its note for the narrator and the next line. A bar shows the slot running out. The line list counts the lines with a chosen take, N goes to the next one without, and a project opens where you left off. A line longer than three rows scrolls with the pace guide. E fixes a line's wording in place. Under the takes, **Levels** sets how loud the film plays and how loud your takes play back with P: drag a slider, or press − and + for the film. A change is heard at once, also during a take, and is saved in `project.toml`.
+The window shows the film, the line to read, its note for the narrator and the next line. A bar shows the slot running out. The line list counts the lines with a chosen take, N goes to the next one without, and a project opens where you left off. A line longer than three rows scrolls with the pace guide. F plays the film by itself, without the microphone. W writes a new line where the film is, and E fixes a line's wording in place. Under the takes, **Levels** sets how loud the film plays and how loud your takes play back with P: drag a slider, or press − and + for the film. A change is heard at once, also during a take, and is saved in `project.toml`.
 
 ### Passages: sentences that run on
 
@@ -241,7 +228,9 @@ To place each take on its own instead, see [placing takes one by one](docs/agent
 | R | Record another take of the current line |
 | P | Play the line in context, the selected take locked to the film (needs a take) |
 | Shift+P | Play the selected take's passage locked to the film, from that take's line to the passage's end |
-| M | Set the line's start to the playhead while the film plays (during a take of one line, or P) |
+| F | Play the film by itself from 3 s before the line, or stop it and leave it there (the microphone is not used) |
+| W | Write a new line where the film plays or was stopped with F, else at the end of the current line's slot (Enter saves, Esc cancels) |
+| M | Set the line's start to the playhead while the film plays (during a take of one line, P or F) |
 | E | Edit the line's text (Enter saves, Esc cancels) |
 | ↑ / ↓ | Previous or next line |
 | N | Go to the next line without a chosen take |
@@ -260,10 +249,10 @@ The menu bar has **About Takewise**, **Open Project…** (⌘O), **Install Comma
 
 ## Status
 
-0.4.0 is an early release. It accepts how whisper spells the names in your script, shows and speaks how special words are said, and adds a key for the next line without a chosen take. It was measured on 94 lines of synthetic narration for a 20-minute film; a session on a real microphone with this version is still to come. 0.3.0 plays the film and takes through the project's output, recovers a film after the headphones drop out, and added `takewise film` for pointing a project at a new render of its film. 0.2.0 added passages, a setup remembered across projects, and rescue copies; these are tested with simulated devices, synthetic speech and the cut point search run on real takes from the earlier sessions, while a passage read on a real microphone is still to come. The check thresholds were tuned on eight lines of real narration recorded, outside Takewise, for an earlier film, and the clean export was measured on them (−16.0 LUFS, −1.5 dBTP). Since then, two full sessions were recorded in Takewise on a RØDECaster Duo, the voiceovers of two promo films: Focal's (7 lines, 15 takes, on 0.1.1) and Takewise's own (8 lines, 21 takes, on 0.1.2). Both projects name a Bluetooth headset as the output, the setup this README advises against, so a session with wired headphones is still to come. Both clean exports came out slightly short of −16 LUFS (−16.6 and −16.7, at −1.5 dBTP), as the export warned. The Focal session also showed that the count-in couldn't be read over a light film; 0.1.3 puts its digit on a dark plate. Automated tests use synthetic speech and simulated devices. Not yet:
+0.4.0 is an early release. It accepts how whisper spells the names in your script, shows and speaks how special words are said, and adds a key for the next line without a chosen take. It was measured on 94 lines of synthetic narration for a 20-minute film; a session on a real microphone with this version is still to come. 0.3.0 plays the film and takes through the project's output, recovers a film after the headphones drop out, and added `takewise film` for pointing a project at a new render of its film. 0.2.0 added passages, a setup remembered across projects, and rescue copies; these are tested with simulated devices, synthetic speech and the cut point search run on real takes from the earlier sessions, while a passage read on a real microphone is still to come. The check thresholds were tuned on eight lines of real narration recorded, outside Takewise, for an earlier film, and the clean export was measured on them (−16.0 LUFS, −1.5 dBTP). Since then, two full sessions were recorded in Takewise on a RØDECaster Duo, the voiceovers of two promo films: Focal's (7 lines, 15 takes, on 0.1.1) and Takewise's own (8 lines, 21 takes, on 0.1.2). Both projects name a Bluetooth headset as the output, the setup this README advises against, so a session with wired headphones is still to come. Both clean exports came out slightly short of −16 LUFS (−16.6 and −16.7, at −1.5 dBTP), as the export warned. The Focal session also showed that the count-in couldn't be read over a light film; 0.1.3 puts its digit on a dark plate. Writing lines in the window (F and W) was tested with simulated devices, and once with the real player on a generated film. Automated tests use synthetic speech and simulated devices. Not yet:
 
 - **Hearing your own voice through Takewise.** Use your interface's direct (hardware) monitoring.
-- **Writing the script inside the app.** In the window, E edits a line's text and M its start; new lines go into `script.toml`.
+- **Editing everything about a line in the window.** W writes a new line, E edits its text and M sets its start. A line's end and note, and removing a line, are still changes to `script.toml` (`takewise script set` changes the end and the note).
 - **Exporting from the window.** Export is the `takewise export` command.
 
 If something doesn't work with your setup, please [open an issue](https://github.com/niklas-heer/takewise/issues).
