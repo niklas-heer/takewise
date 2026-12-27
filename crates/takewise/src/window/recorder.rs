@@ -52,6 +52,9 @@ const SAVE_RETRY_S: f64 = 2.0;
 const END_TOLERANCE_S: f64 = 0.25;
 /// A film not playing this long after its scheduled start stops the take.
 const FILM_START_TIMEOUT_S: f64 = 1.0;
+/// How long after its scheduled start the player of a film playing by
+/// itself is read back: it only switches from stopped to playing there.
+const READ_BACK_AFTER_S: f64 = 0.05;
 /// A film shift larger than this after the take started is recorded.
 const FILM_SHIFT_TOLERANCE_MS: f64 = 5.0;
 /// How long, in film time, the prompter keeps the line just read in view
@@ -120,6 +123,8 @@ pub struct Update {
     /// A playback could not start because its film was not ready: the
     /// window says so in the film's status, gone once the film is.
     pub film_waiting: bool,
+    /// The film played by itself (F) and reached its end.
+    pub film_ended: bool,
 }
 
 /// The takes of a passage recorded in one go.
@@ -433,16 +438,63 @@ struct Playback {
     film_from_s: f64,
     hold_s: f64,
     stop_film_s: f64,
-    /// Film time of the take's first sample.
-    take_first_film_s: f64,
     film_gain_db: f64,
-    /// The level the take plays at (`[record] voice_gain_db`).
-    voice_gain_db: f64,
+    /// The take (or passage) locked to the film; none while the film plays
+    /// by itself (F).
+    take: Option<PlayedTake>,
+    /// Whether a film playing by itself was read back playing since its
+    /// start (see [`Playback::follow`]).
+    read_back: bool,
     opened_host_s: f64,
     /// The film's scheduled timebase once both players were scheduled,
     /// and the host time the first of them starts at.
     started: Option<Timebase>,
     starts_host_s: f64,
+}
+
+/// What plays with the film.
+struct PlayedTake {
+    /// Film time of its first sample.
+    first_film_s: f64,
+    /// The level it plays at (`[record] voice_gain_db`).
+    gain_db: f64,
+}
+
+impl Playback {
+    /// Follows the player of a film playing by itself, which can run long
+    /// enough to stall: a line's start is set from where the film really
+    /// is. (A take in context keeps the timebase both were scheduled on.)
+    fn follow(&mut self, media: &dyn Media, now: f64) {
+        if self.take.is_some()
+            || self.started.is_none()
+            || now < self.starts_host_s + READ_BACK_AFTER_S
+        {
+            return;
+        }
+        let actual = media.film_timebase();
+        if self.read_back || actual.rate > 0.0 {
+            self.started = Some(actual);
+            self.read_back = true;
+        }
+    }
+
+    /// Whether the film reached its stop: played to it, or halted near it,
+    /// as a film shorter than its measured length does.
+    fn ended(&self, now: f64) -> bool {
+        self.started.is_some_and(|tb| {
+            let film = tb.film_at(now);
+            film >= self.stop_film_s
+                || (self.read_back && tb.rate <= 0.0 && film >= self.stop_film_s - END_TOLERANCE_S)
+        })
+    }
+
+    /// Whether a film playing by itself should be running and is not.
+    fn overdue(&self, now: f64) -> bool {
+        self.take.is_none()
+            && self.started.is_some()
+            && !self.read_back
+            && now >= self.starts_host_s + FILM_START_TIMEOUT_S
+    }
 }
 
 impl Recorder {
@@ -640,6 +692,16 @@ impl Recorder {
         matches!(self.phase, Phase::Saying(_))
     }
 
+    /// Whether a take's player is in use: the film playing by itself (F)
+    /// needs none.
+    pub fn is_playing_take(&self) -> bool {
+        match &self.phase {
+            Phase::Playing(playback) => playback.take.is_some(),
+            Phase::Saying(_) => true,
+            _ => false,
+        }
+    }
+
     /// The line being recorded: during a passage take, the one being read.
     pub fn recording_line(&self) -> Option<&str> {
         match &self.phase {
@@ -805,7 +867,8 @@ impl Recorder {
         self.playhead_s(media).unwrap_or(self.park_s)
     }
 
-    /// The playhead while the film plays (recording or play in context).
+    /// The playhead while the film plays (recording, play in context, or
+    /// the film by itself).
     pub fn playhead_s(&self, media: &dyn Media) -> Option<f64> {
         let now = media.host_now_s();
         match &self.phase {
@@ -1381,14 +1444,61 @@ impl Recorder {
             film_from_s: plan.film_from_s,
             hold_s: plan.hold_first_frame_s,
             stop_film_s,
-            take_first_film_s,
             film_gain_db: rec.film_gain_db,
-            voice_gain_db: rec.voice_gain_db,
+            take: Some(PlayedTake {
+                first_film_s: take_first_film_s,
+                gain_db: rec.voice_gain_db,
+            }),
+            read_back: false,
             opened_host_s: media.host_now_s(),
             started: None,
             starts_host_s: f64::INFINITY,
         });
         Ok(())
+    }
+
+    /// Plays the film by itself from `film_s` to its end. Neither a take nor
+    /// the microphone is opened; the meter's capture goes on as it was.
+    pub fn start_film(
+        &mut self,
+        media: &mut dyn Media,
+        project: &Project,
+        film_s: f64,
+    ) -> Result<(), String> {
+        if !matches!(self.phase, Phase::Idle) {
+            return Err("A take or playback is already running.".to_owned());
+        }
+        self.end_warmup(media);
+        self.phase = Phase::Playing(Playback {
+            film_from_s: film_s,
+            hold_s: 0.0,
+            stop_film_s: project.film_duration(),
+            film_gain_db: project.config.record.film_gain_db,
+            take: None,
+            read_back: false,
+            opened_host_s: media.host_now_s(),
+            started: None,
+            starts_host_s: f64::INFINITY,
+        });
+        Ok(())
+    }
+
+    /// Stops a playback and rests the film where it is now, instead of
+    /// where it rested before; returns that film time. `None` when no film
+    /// plays.
+    pub fn stop_film_here(&mut self, media: &mut dyn Media, film_end_s: f64) -> Option<f64> {
+        let Phase::Playing(playback) = &self.phase else {
+            return None;
+        };
+        // Before its start the film holds the frame it starts from.
+        let film_s = self
+            .playhead_s(media)
+            .unwrap_or(playback.film_from_s)
+            .max(playback.film_from_s)
+            .min(film_end_s);
+        self.park_s = film_s;
+        self.stop_playback(media);
+        Some(film_s)
     }
 
     /// Plays the words spoken into the WAV at `path`, `length_s` long, where
@@ -1465,9 +1575,12 @@ impl Recorder {
             film_from_s,
             hold_s,
             stop_film_s: first_film_s + length_s,
-            take_first_film_s: first_film_s,
             film_gain_db: project.config.record.film_gain_db,
-            voice_gain_db: project.config.record.voice_gain_db,
+            take: Some(PlayedTake {
+                first_film_s,
+                gain_db: project.config.record.voice_gain_db,
+            }),
+            read_back: false,
             opened_host_s: media.host_now_s(),
             started: None,
             starts_host_s: f64::INFINITY,
@@ -1480,7 +1593,9 @@ impl Recorder {
     pub fn set_playback_levels(&mut self, film_db: f64, voice_db: f64) {
         if let Phase::Playing(playback) = &mut self.phase {
             playback.film_gain_db = film_db;
-            playback.voice_gain_db = voice_db;
+            if let Some(take) = &mut playback.take {
+                take.gain_db = voice_db;
+            }
         }
         if let Phase::Saying(saying) = &mut self.phase {
             saying.gain_db = voice_db;
@@ -1578,6 +1693,7 @@ impl Recorder {
             message: join(update.message, cut.message),
             route_note: update.route_note,
             film_waiting: update.film_waiting,
+            film_ended: update.film_ended,
         }
     }
 
@@ -1709,55 +1825,78 @@ impl Recorder {
                 self.stop_take(media, dir, why, ran_to_end)
             }
             Phase::Saying(_) => self.tick_saying(media, hold, now),
-            Phase::Playing(playback) => match playback.started {
-                Some(tb) if tb.film_at(now) >= playback.stop_film_s => {
-                    self.stop_playback(media);
-                    Update {
-                        ..Update::default()
+            Phase::Playing(_) => self.tick_playback(media, hold, film_ready, now),
+        }
+    }
+
+    /// The part of [`Recorder::tick`] while the film plays, with a take or
+    /// by itself: starts it once everything has loaded, and ends it.
+    fn tick_playback(
+        &mut self,
+        media: &mut dyn Media,
+        hold: StartHold,
+        film_ready: bool,
+        now: f64,
+    ) -> Update {
+        let Phase::Playing(playback) = &mut self.phase else {
+            return Update::default();
+        };
+        playback.follow(media, now);
+        let alone = playback.take.is_none();
+        let stopped = |why: Option<String>| Update {
+            message: why,
+            ..Update::default()
+        };
+        if playback.ended(now) {
+            self.stop_playback(media);
+            return Update {
+                film_ended: alone,
+                ..Update::default()
+            };
+        }
+        if playback.overdue(now) {
+            self.stop_playback(media);
+            return stopped(Some(
+                "The film did not start; check the film file.".to_owned(),
+            ));
+        }
+        match playback.started {
+            _ if matches!(hold, StartHold::Stop(_)) => {
+                self.stop_playback(media);
+                let StartHold::Stop(why) = hold else {
+                    return Update::default();
+                };
+                stopped(Some(why))
+            }
+            None if hold == StartHold::Wait => Update::default(),
+            Some(_) if hold == StartHold::Wait && now < playback.starts_host_s => {
+                // Scheduled, not started, and not confirmed: called off,
+                // both players, to be scheduled again.
+                media.stop_take();
+                media.film_pause();
+                playback.started = None;
+                playback.starts_host_s = f64::INFINITY;
+                Update::default()
+            }
+            None if film_ready && (alone || media.take_ready()) => {
+                match start_both(media, playback, now) {
+                    Ok(tb) => {
+                        playback.started = Some(tb);
+                        playback.starts_host_s = now + START_LEAD_S;
+                        Update::default()
+                    }
+                    Err(err) => {
+                        self.stop_playback(media);
+                        let what = if alone { "film" } else { "take" };
+                        stopped(Some(format!("Cannot play the {what}: {err}")))
                     }
                 }
-                _ if matches!(hold, StartHold::Stop(_)) => {
-                    self.stop_playback(media);
-                    let StartHold::Stop(why) = hold else {
-                        return Update::default();
-                    };
-                    Update {
-                        message: Some(why),
-                        ..Update::default()
-                    }
-                }
-                None if hold == StartHold::Wait => Update::default(),
-                Some(_) if hold == StartHold::Wait && now < playback.starts_host_s => {
-                    // Scheduled, not started, and not confirmed: called off,
-                    // both players, to be scheduled again.
-                    media.stop_take();
-                    media.film_pause();
-                    playback.started = None;
-                    playback.starts_host_s = f64::INFINITY;
-                    Update::default()
-                }
-                None if media.take_ready() && film_ready => {
-                    match start_both(media, playback, now) {
-                        Ok(tb) => {
-                            playback.started = Some(tb);
-                            playback.starts_host_s = now + START_LEAD_S;
-                            Update::default()
-                        }
-                        Err(err) => {
-                            self.stop_playback(media);
-                            Update {
-                                message: Some(format!("Cannot play the take: {err}")),
-                                ..Update::default()
-                            }
-                        }
-                    }
-                }
-                None if now - playback.opened_host_s > TAKE_LOAD_TIMEOUT_S => {
-                    self.stop_playback(media);
-                    not_loaded(film_ready)
-                }
-                _ => Update::default(),
-            },
+            }
+            None if now - playback.opened_host_s > TAKE_LOAD_TIMEOUT_S => {
+                self.stop_playback(media);
+                not_loaded(film_ready)
+            }
+            _ => Update::default(),
         }
     }
 
@@ -1874,15 +2013,18 @@ fn reached_stop(take: &mut Take, now: f64) -> bool {
             .is_some_and(|ended| now >= ended + take.tail_s)
 }
 
-/// Starts the film and the take at the same host time; returns the film's
-/// scheduled timebase.
+/// Starts the film and the take, if one plays with it, at the same host
+/// time; returns the film's scheduled timebase.
 fn start_both(media: &mut dyn Media, playback: &Playback, now: f64) -> Result<Timebase, String> {
     let begin = now + START_LEAD_S;
     media.film_set_muted(false);
     media.film_set_gain_db(playback.film_gain_db);
     let tb = media.film_play_at(playback.film_from_s, begin + playback.hold_s)?;
-    media.take_set_gain_db(playback.voice_gain_db);
-    let take_host = tb.host_anchor_s + (playback.take_first_film_s - tb.film_anchor_s);
+    let Some(take) = &playback.take else {
+        return Ok(tb);
+    };
+    media.take_set_gain_db(take.gain_db);
+    let take_host = tb.host_anchor_s + (take.first_film_s - tb.film_anchor_s);
     if take_host > begin {
         // The take's first sample lies after the point the film starts
         // from (a piece of a passage after its first): the take starts at

@@ -131,6 +131,7 @@ impl RecordingWindow {
             .recorder
             .start_passage_playback(&mut *self.media, &self.project, &piece)
             .err();
+        self.film_back_to_line();
     }
 
     /// Shift+Enter: chooses the selected take's passage for every line it

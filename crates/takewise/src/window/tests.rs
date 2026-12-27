@@ -24,6 +24,7 @@ use super::clock::FilmClock;
 use super::levels::Level;
 use super::{Media, RecordingWindow, bind_keys, load};
 
+mod compose;
 mod passages;
 mod rescue;
 
@@ -113,6 +114,10 @@ struct Fake {
     audible: Vec<(f64, f64)>,
     /// Host times of every pause.
     pauses: Vec<f64>,
+    /// Film time of every seek.
+    seeks: Vec<f64>,
+    /// How many captures were started.
+    captures: usize,
     /// Every file opened for playback, in order.
     opened_takes: Vec<PathBuf>,
     /// Every `take_play_at` call: (`take_s`, `host_s`).
@@ -198,6 +203,8 @@ impl FakeMedia {
             muted: false,
             audible: Vec::new(),
             pauses: Vec::new(),
+            seeks: Vec::new(),
+            captures: 0,
             opened_takes: Vec::new(),
             take_plays: Vec::new(),
         })))
@@ -310,7 +317,9 @@ impl Media for FakeMedia {
         let now = fake.now;
         fake.pauses.push(now);
     }
-    fn film_seek(&mut self, _: f64) {}
+    fn film_seek(&mut self, film_s: f64) {
+        self.0.borrow_mut().seeks.push(film_s);
+    }
     fn film_set_gain_db(&mut self, db: f64) {
         self.0.borrow_mut().film_gain_db = Some(db);
     }
@@ -336,6 +345,7 @@ impl Media for FakeMedia {
         if !fake.inputs.iter().any(|input| input.name == device) {
             return Err(format!("no input device named {device:?}"));
         }
+        fake.captures += 1;
         fake.capture_input = Some((device.to_owned(), channel));
         fake.sink = Some(sink);
         fake.sent = 0;
