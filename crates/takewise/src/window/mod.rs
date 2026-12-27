@@ -142,10 +142,13 @@ const EDITING: &str = "RecorderEditing";
 /// The key context while the setup check is open: Space and Enter drive it.
 const SETUP: &str = "RecorderSetup";
 /// The keys, along the window's bottom edge.
-const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · ⇧M mark end · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
+const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · M mark start · ⇧M mark end · E edit · ⇧ + Space/Enter/P: the whole passage · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
 /// The keys while monitoring is unavailable: the monitor volume keys are
 /// not advertised.
-const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · ⇧M mark end · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · M mark start · ⇧M mark end · E edit · ⇧ + Space/Enter/P: the whole passage · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+/// The smallest recording window: the film, the prompter, the audio panel
+/// and the line list still fit beside each other.
+const MIN_SIZE: (f32, f32) = (1000., 640.);
 /// How often the input devices are checked while idle.
 const INPUT_CHECK_S: f64 = 2.0;
 /// How often the window looks whether its frames stopped (minimized,
@@ -541,6 +544,7 @@ fn open_recording(dir: PathBuf, loaded: Loaded, cx: &mut App) -> Result<(), Stri
             title: Some(title.into()),
             ..TitlebarOptions::default()
         }),
+        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
@@ -1107,6 +1111,20 @@ impl RecordingWindow {
         } else {
             KEY_HINTS
         }
+    }
+
+    /// The key hints along the bottom edge: one element per key, so a row
+    /// never ends between a key and what it does.
+    fn render_key_hints(&self) -> gpui_kit::Div {
+        div()
+            .px(px(16.))
+            .py(px(8.))
+            .text_size(px(13.))
+            .text_color(rgb(colors::DIM))
+            .flex()
+            .flex_wrap()
+            .gap_x(px(4.))
+            .children(self.key_hints().split_inclusive(" ·").map(str::trim))
     }
 
     /// Why no take may start now: the script, the input, or a film that
@@ -2331,6 +2349,8 @@ impl Render for RecordingWindow {
                         div()
                             .flex_1()
                             .min_w(px(0.))
+                            // A long message never covers the key hints.
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .child(video::video(frame, count_in, recording))
@@ -2342,14 +2362,7 @@ impl Render for RecordingWindow {
             )
             .children(model_view)
             .children(offer)
-            .child(
-                div()
-                    .px(px(16.))
-                    .py(px(8.))
-                    .text_size(px(13.))
-                    .text_color(rgb(colors::DIM))
-                    .child(self.key_hints()),
-            )
+            .child(self.render_key_hints())
     }
 }
 

@@ -158,9 +158,9 @@ const LOOP_TAKES: [usize; 2] = [4, 5];
 const LOOP_WIDTH: u32 = 1000;
 /// The loop's close-up of the takes and their verdicts, in logical pixels
 /// of a [`HERO`] window: the side column's list of takes, which begins
-/// halfway down the room the levels leave above the key hints (two rows
+/// just below the middle of the room above the levels and the key hints (two rows
 /// of them at this width).
-const CLOSE_UP: (f32, f32, f32, f32) = (700.0, 245.5, 300.0, 128.0);
+const CLOSE_UP: (f32, f32, f32, f32) = (700.0, 260.0, 300.0, 128.0);
 
 /// Runs `takewise screenshots <work> <out>`.
 pub fn main(args: &[OsString]) -> ExitCode {
@@ -1072,7 +1072,7 @@ async fn audio_panel(demo: &Demo, out: &Path, cx: &mut AsyncApp) -> Result<(), S
         WINDOW.0,
         (WINDOW.0 - 300.0 - 320.0, 0.0, 319.0, 302.0),
     );
-    let meter = crop(&image, WINDOW.0, (266.0, 500.0, 374.0, 44.0));
+    let meter = crop(&image, WINDOW.0, (266.0, 479.0, 374.0, 44.0));
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let gap = (12.0 * scale) as u32;
     let both = stack(
@@ -1538,7 +1538,7 @@ async fn take_list(demo: &Demo, out: &Path, cx: &mut AsyncApp) -> Result<(), Str
     write_png(
         &out.join("takes.png"),
         &framed(
-            &crop(&image, WINDOW.0, (WINDOW.0 - 300.0, 344.0, 300.0, 230.0)),
+            &crop(&image, WINDOW.0, (WINDOW.0 - 300.0, 348.0, 300.0, 230.0)),
             scale,
         ),
     )

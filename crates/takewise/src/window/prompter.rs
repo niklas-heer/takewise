@@ -190,8 +190,10 @@ fn byte_index(text: &str, chars: usize) -> usize {
 fn bar(fraction: f64, width: f32, color: u32) -> AnyElement {
     #[allow(clippy::cast_possible_truncation)]
     let fill = fraction.clamp(0.0, 1.0) as f32;
-    div()
-        .w(px(width))
+    let mut bar = div();
+    // In a narrow window this bar gives way before anything beside it.
+    bar.style().flex_shrink = Some(400.);
+    bar.w(px(width))
         .h(px(8.))
         .rounded(px(4.))
         .bg(rgb(colors::SELECTED))
@@ -226,6 +228,7 @@ impl Prompter<'_> {
             .text_color(rgb(colors::DIM))
             .child(
                 div()
+                    .flex_none()
                     .text_color(rgb(if self.recording {
                         colors::RECORD
                     } else {
@@ -235,7 +238,7 @@ impl Prompter<'_> {
             )
             .when_some(slot, |el, (span, progress)| {
                 el.child(bar(progress, 260., colors::ACCENT))
-                    .child(format!("slot {span:.1} s"))
+                    .child(div().flex_none().child(format!("slot {span:.1} s")))
             })
             .child(div().flex_1())
             .child(meter::main_meter(

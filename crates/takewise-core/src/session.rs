@@ -49,8 +49,14 @@ pub fn check_input(configured: Option<&str>, available: &[AvailableInput]) -> Re
         format!("available: {}", list.join(", "))
     };
     let Some(name) = configured else {
+        // The panel lists the devices, so they are not repeated here.
+        let none = if available.is_empty() {
+            format!(" There is nothing to pick yet: {names}.")
+        } else {
+            String::new()
+        };
         return Err(format!(
-            "No input device chosen. Pick your microphone in the recording window's audio panel (A opens it; {names})."
+            "No input device chosen. Pick your microphone in the recording window's audio panel (A opens it).{none}"
         ));
     };
     let Some(input) = available.iter().find(|input| input.name == name) else {
@@ -91,8 +97,11 @@ mod tests {
         let SessionState::Blocked(message) = can_record(unset) else {
             panic!("no chosen device must block recording");
         };
-        assert!(message.contains("audio panel (A opens it"), "{message}");
-        assert!(message.contains("MacBook Air Microphone"), "{message}");
+        assert!(message.ends_with("audio panel (A opens it)."), "{message}");
+        let SessionState::Blocked(message) = can_record(check_input(None, &[])) else {
+            panic!("no chosen device must block recording");
+        };
+        assert!(message.contains("no input devices"), "{message}");
 
         let slow = check_input(
             Some("MacBook Air Microphone"),
