@@ -660,3 +660,64 @@ fn w_names_shift_m_only_for_an_open_last_line(cx: &mut TestAppContext) {
     press(cx, f.window, &["enter"]);
     assert_eq!(message(cx, &f.view), "Added in-between at 0:05.0.");
 }
+
+#[gpui_kit::test]
+fn a_playback_that_cannot_start_keeps_the_place_f_left(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    record_take(cx, &f);
+    play_film(cx, &f);
+    f.media.set_now(205.3); // film 11.0
+    press(cx, f.window, &["f"]);
+    f.media.0.borrow_mut().take_open_error = Some("the take cannot be read".to_owned());
+    press(cx, f.window, &["p"]);
+    assert_eq!(message(cx, &f.view), "the take cannot be read");
+    assert!(close(film_now(cx, &f), 11.0), "{}", film_now(cx, &f));
+    press(cx, f.window, &["w"]);
+    assert_eq!(new_line_at(cx, &f), Some(11.0));
+}
+
+#[gpui_kit::test]
+fn a_film_that_has_not_started_yet_gives_its_real_place(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    play_film(cx, &f);
+    f.media.0.borrow_mut().timebase = Some(Timebase {
+        rate: 0.0,
+        film_anchor_s: 6.0,
+        host_anchor_s: 200.3,
+    });
+    // Past its scheduled start and before the window gives up on it.
+    f.media.set_now(201.0);
+    frame(cx, f.window);
+    assert!(playing(cx, &f));
+    assert!(close(film_now(cx, &f), 6.0), "{}", film_now(cx, &f));
+    press(cx, f.window, &["w"]);
+    assert_eq!(new_line_at(cx, &f), Some(6.0));
+}
+
+#[gpui_kit::test]
+fn no_time_is_written_from_a_film_the_project_replaced(cx: &mut TestAppContext) {
+    let f = on_d(cx, |_| {});
+    play_film(cx, &f);
+    f.media.set_now(206.3);
+    let render = f.dir.join("film-v2.mp4");
+    fs::write(&render, b"").expect("film");
+    let info = FilmInfo {
+        duration_s: 21.0,
+        size: 0,
+        modified: "2026-11-26T00:00:00Z".to_owned(),
+    };
+    // The keys read the project themselves; nothing reloaded it yet.
+    tw::set_film(&f.dir, &render, &info, jiff::Timestamp::now()).expect("set film");
+    for (keys, name) in [("shift-m", "⇧M"), ("m", "M"), ("w", "W")] {
+        press(cx, f.window, &[keys]);
+        let shown = message(cx, &f.view);
+        assert!(
+            shown.starts_with(&format!(
+                "{name} is off: the project now uses another render"
+            )),
+            "{shown}"
+        );
+        assert_eq!(new_line_at(cx, &f), None);
+        assert_eq!(script_text(&f), SCRIPT);
+    }
+}

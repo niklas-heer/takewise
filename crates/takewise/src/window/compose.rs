@@ -62,7 +62,8 @@ impl RecordingWindow {
     }
 
     /// A take or a playback of the current line started: afterwards the
-    /// film rests at that line again, not where F left it.
+    /// film rests at that line again, not where F left it. One that could
+    /// not start leaves the film there.
     pub(super) fn film_back_to_line(&mut self) {
         if self.film_left {
             self.park();
@@ -94,6 +95,9 @@ impl RecordingWindow {
                 Some("W writes a new line between takes: stop this one first.".to_owned());
             return;
         }
+        if self.times_another_film("W") {
+            return;
+        }
         self.stop_saying();
         let start = if let Some(playhead) = self.leave_film() {
             playhead
@@ -114,6 +118,23 @@ impl RecordingWindow {
         // The film shows what the line will be spoken over.
         self.recorder.park(&mut *self.media, start);
         self.open_field(String::new(), Target::New(start), window, cx);
+    }
+
+    /// Whether the film playing here is not the render the project now uses,
+    /// so that `key` would write a time of the old one. The message says so.
+    pub(super) fn times_another_film(&mut self, key: &str) -> bool {
+        if let Err(why) = self.notice_film_change() {
+            self.message = Some(why);
+            return true;
+        }
+        let replaced = self.film_replaced_note().is_some();
+        if replaced {
+            self.message = Some(format!(
+                "{key} is off: the project now uses another render, and the times of the film \
+                 playing here may not fit it. Close and open this window again."
+            ));
+        }
+        replaced
     }
 
     /// Why no new line can start at `start`, if none can.

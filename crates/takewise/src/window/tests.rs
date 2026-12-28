@@ -89,6 +89,8 @@ struct Fake {
     film_failed: Option<String>,
     take_failed: Option<String>,
     film_open_error: Option<String>,
+    /// Why opening a take for playback fails, when it does.
+    take_open_error: Option<String>,
     /// Where the film plays (`None`: the system default).
     film_output: Option<String>,
     /// The take open for playback, if one is.
@@ -187,6 +189,7 @@ impl FakeMedia {
             film_failed: None,
             take_failed: None,
             film_open_error: None,
+            take_open_error: None,
             film_output: None,
             take: None,
             take_output_error: None,
@@ -362,6 +365,9 @@ impl Media for FakeMedia {
         // On the device the film was last set to, as the real media: it is
         // not looked up again. A new player: not failed.
         let mut fake = self.0.borrow_mut();
+        if let Some(err) = fake.take_open_error.clone() {
+            return Err(err);
+        }
         fake.take_failed = None;
         let output = fake.film_output.clone();
         fake.opened_takes.push(path.to_owned());

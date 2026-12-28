@@ -1367,8 +1367,9 @@ impl RecordingWindow {
             whole_passage,
         ) {
             self.message = Some(err);
+        } else {
+            self.film_back_to_line();
         }
-        self.film_back_to_line();
         self.snapshot_take_route();
         self.reading = self.recorder.passage_reading().map(|(index, _)| index);
         self.pause_checks_while_recording();
@@ -1661,8 +1662,9 @@ impl RecordingWindow {
                 .start_playback(&mut *self.media, &self.project, self.line, &take)
         {
             self.message = Some(err);
+        } else {
+            self.film_back_to_line();
         }
-        self.film_back_to_line();
         cx.notify();
     }
 
@@ -1705,6 +1707,9 @@ impl RecordingWindow {
             self.message = Some(compose::NO_LINES.to_owned());
             return None;
         };
+        if self.times_another_film(key) {
+            return None;
+        }
         Some((id, playhead))
     }
 

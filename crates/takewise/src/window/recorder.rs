@@ -471,11 +471,11 @@ impl Playback {
         {
             return;
         }
+        // Also while it has not started: it rests where it is, and the
+        // schedule would run on without it.
         let actual = media.film_timebase();
-        if self.read_back || actual.rate > 0.0 {
-            self.started = Some(actual);
-            self.read_back = true;
-        }
+        self.started = Some(actual);
+        self.read_back |= actual.rate > 0.0;
     }
 
     /// Whether the film reached its stop: played to it, or halted near it,
