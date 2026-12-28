@@ -335,8 +335,9 @@ fn edit_script(
     edit: impl FnOnce(&Script, &mut DocumentMut) -> Result<()>,
 ) -> Result<Edited> {
     let path = dir.join(SCRIPT_FILE);
-    let config = read_config(dir)?;
     let _guard = lock(dir)?;
+    // Under the lock as well: `set_film` can change the film's length.
+    let config = read_config(dir)?;
 
     let bytes = read_script_bytes(dir)?;
     if expected.is_some_and(|version| *version != ScriptVersion::of(&bytes)) {

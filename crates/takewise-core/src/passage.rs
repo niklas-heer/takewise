@@ -998,7 +998,27 @@ fn scan(dir: &Path) -> Result<PassageFiles> {
 /// partial; before a passage is cut, that can be any of its lines. A
 /// sidecar that cannot be read gives no take, so it names none.
 pub(crate) fn recorded_lines(dir: &Path) -> Result<Vec<String>> {
-    let files = scan(dir)?;
+    read_settled(dir, |files| lines_named(dir, files))
+}
+
+/// Reads the files under `takes/.passages/` with `read`, again when they
+/// changed meanwhile: a recording window publishes a passage without the
+/// project lock, so its sidecar can be renamed between finding and reading
+/// it.
+fn read_settled<T>(dir: &Path, mut read: impl FnMut(&PassageFiles) -> T) -> Result<T> {
+    let mut files = scan(dir)?;
+    loop {
+        let found = read(&files);
+        let now = scan(dir)?;
+        if now == files {
+            return Ok(found);
+        }
+        files = now;
+    }
+}
+
+/// The lines the sidecars among `files` name (see [`recorded_lines`]).
+fn lines_named(dir: &Path, files: &PassageFiles) -> Vec<String> {
     let published = files
         .metas
         .iter()
@@ -1008,7 +1028,7 @@ pub(crate) fn recorded_lines(dir: &Path) -> Result<Vec<String>> {
         .iter()
         .filter(|path| path.to_string_lossy().ends_with(".json.partial"))
         .map(|path| dir.join(path));
-    Ok(published
+    published
         .chain(partial)
         .filter_map(|path| read_sidecar(&path).ok())
         .flat_map(|passage| {
@@ -1016,7 +1036,7 @@ pub(crate) fn recorded_lines(dir: &Path) -> Result<Vec<String>> {
             passage.input.lines.into_iter().take(pieces)
         })
         .map(|line| line.id)
-        .collect())
+        .collect()
 }
 
 /// The partial audio a sidecar names, beside it, when the name is a plain
@@ -1707,6 +1727,24 @@ text = "Later."
             line: line.to_owned(),
             take,
         }
+    }
+
+    #[test]
+    fn a_passage_published_while_its_lines_are_read_still_names_them() {
+        let (_tmp, dir) = project();
+        let (partial, _lock) = stream(&dir, &abc(&dir), &spoken());
+        let mut reads = 0;
+        let lines = read_settled(&dir, |files| {
+            reads += 1;
+            if reads == 1 {
+                // Found as a partial, renamed before it is read.
+                publish_passage(&dir, &partial).unwrap();
+            }
+            lines_named(&dir, files)
+        })
+        .unwrap();
+        assert_eq!(lines, ["a", "b", "c"]);
+        assert_eq!(reads, 2);
     }
 
     #[test]
