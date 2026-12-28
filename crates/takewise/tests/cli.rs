@@ -244,6 +244,75 @@ fn script_set_then_status() {
 }
 
 #[test]
+fn script_add_then_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = init(tmp.path());
+    let add = |args: &[&str]| json(takewise().args(["script", "add"]).arg(&dir).args(args));
+
+    // Into the empty script `init` wrote, then before that line.
+    let version = status(&dir)["script_version"].as_str().unwrap().to_owned();
+    let (code, value) = add(&[
+        "--start",
+        "8.5",
+        "--text",
+        "See you there.",
+        "--expect",
+        &version,
+    ]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["data"]["line"], "see-you-there");
+    assert_eq!(value["data"]["overlaps"], Value::Array(Vec::new()));
+    let data = status(&dir);
+    assert_eq!(value["data"]["script_version"], data["script_version"]);
+
+    let (code, value) = add(&[
+        "--start", "2", "--text", "Hello.", "--end", "9", "--id", "hook", "--note", "warm",
+    ]);
+    assert_eq!(code, 0, "{value}");
+    assert_eq!(value["data"]["line"], "hook");
+    assert_eq!(value["data"]["overlaps"][0], "see-you-there");
+    let data = status(&dir);
+    assert_eq!(data["lines"][0]["id"], "hook");
+    assert_eq!(data["lines"][0]["end"], 9.0);
+    assert_eq!(data["lines"][1]["id"], "see-you-there");
+    assert_eq!(data["problems"], Value::Array(Vec::new()));
+    let script = fs::read_to_string(dir.join("script.toml")).unwrap();
+    assert!(script.starts_with("# Takewise script"), "{script}");
+    assert!(script.contains("note = \"warm\""), "{script}");
+
+    // Refused, each with its code, and nothing written.
+    fs::create_dir_all(dir.join("takes/gone")).unwrap();
+    fs::write(dir.join("takes/gone/001.wav"), b"").unwrap();
+    for (args, code) in [
+        (
+            vec!["--start", "5", "--text", "Late.", "--expect", &version],
+            "script-changed",
+        ),
+        (vec!["--start", "2", "--text", "Same."], "invalid-script"),
+        (vec!["--start", "-1", "--text", "Early."], "invalid-script"),
+        (
+            vec!["--start", "5", "--text", "Back.", "--id", "gone"],
+            "line-has-takes",
+        ),
+    ] {
+        let (exit, value) = add(&args);
+        assert_eq!(exit, 2, "{value}");
+        assert_eq!(value["error"]["code"], code, "{value}");
+    }
+    assert_eq!(fs::read_to_string(dir.join("script.toml")).unwrap(), script);
+
+    takewise()
+        .args(["script", "add"])
+        .arg(&dir)
+        .args(["--start", "5", "--text", "Gone."])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Added gone-2 at 5 s; its slot overlaps hook",
+        ));
+}
+
+#[test]
 fn choose_then_export_writes_wav_and_manifest() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = init(tmp.path());
@@ -1263,10 +1332,9 @@ fn doctor_reports_checks() {
     let input = checks.iter().find(|c| c["name"] == "input").unwrap();
     assert_eq!(input["ok"], false, "{input}");
     assert!(
-        input["detail"]
-            .as_str()
-            .unwrap()
-            .contains("No input device chosen"),
+        input["detail"].as_str().unwrap().contains(
+            "No input device chosen. Pick your microphone in the recording window's audio panel"
+        ),
         "{input}"
     );
     assert!(value["data"]["inputs"].is_array(), "{value}");

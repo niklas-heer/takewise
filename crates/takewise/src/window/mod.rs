@@ -13,6 +13,7 @@
 
 mod checks;
 mod clock;
+mod compose;
 mod latency;
 mod levels;
 mod lines;
@@ -72,8 +73,11 @@ gpui_kit::actions!(
         Retake,
         PlayInContext,
         PlayPassage,
+        PlayFilm,
+        WriteLine,
         SayWords,
         MarkStart,
+        MarkEnd,
         Edit,
         PrevLine,
         NextLine,
@@ -138,10 +142,13 @@ const EDITING: &str = "RecorderEditing";
 /// The key context while the setup check is open: Space and Enter drive it.
 const SETUP: &str = "RecorderSetup";
 /// The keys, along the window's bottom edge.
-const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
+const KEY_HINTS: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · M mark start · ⇧M mark end · E edit · ⇧ + Space/Enter/P: the whole passage · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · ,/. monitor · K clear clip";
 /// The keys while monitoring is unavailable: the monitor volume keys are
 /// not advertised.
-const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · S say the special words · ⇧ + Space/Enter/P: the whole passage · M mark start · E edit · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+const KEY_HINTS_NO_MONITOR: &str = "Space record/stop · Enter choose · R retake · P play in context · F play the film · W write a line · S say the special words · M mark start · ⇧M mark end · E edit · ⇧ + Space/Enter/P: the whole passage · ↑/↓ lines · N next without a choice · ←/→ takes · A audio · C setup check · L latency · −/+ film · K clear clip";
+/// The smallest recording window: the film, the prompter, the audio panel
+/// and the line list still fit beside each other.
+const MIN_SIZE: (f32, f32) = (1000., 640.);
 /// How often the input devices are checked while idle.
 const INPUT_CHECK_S: f64 = 2.0;
 /// How often the window looks whether its frames stopped (minimized,
@@ -172,8 +179,11 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("r", Retake, Some(CONTEXT)),
         KeyBinding::new("p", PlayInContext, Some(CONTEXT)),
         KeyBinding::new("shift-p", PlayPassage, Some(CONTEXT)),
+        KeyBinding::new("f", PlayFilm, Some(CONTEXT)),
+        KeyBinding::new("w", WriteLine, Some(CONTEXT)),
         KeyBinding::new("s", SayWords, Some(CONTEXT)),
         KeyBinding::new("m", MarkStart, Some(CONTEXT)),
+        KeyBinding::new("shift-m", MarkEnd, Some(CONTEXT)),
         KeyBinding::new("e", Edit, Some(CONTEXT)),
         KeyBinding::new("up", PrevLine, Some(CONTEXT)),
         KeyBinding::new("down", NextLine, Some(CONTEXT)),
@@ -534,6 +544,7 @@ fn open_recording(dir: PathBuf, loaded: Loaded, cx: &mut App) -> Result<(), Stri
             title: Some(title.into()),
             ..TitlebarOptions::default()
         }),
+        window_min_size: Some(size(px(MIN_SIZE.0), px(MIN_SIZE.1))),
         ..WindowOptions::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
@@ -550,12 +561,22 @@ fn open_recording(dir: PathBuf, loaded: Loaded, cx: &mut App) -> Result<(), Stri
     .map_err(|err| format!("cannot open the window: {err}"))
 }
 
-/// A line's text being edited (E): the line and the script version it was
-/// begun against stay fixed for the draft, whatever reloads happen.
+/// A line's text being edited (E) or a new line being written (W): what it
+/// is for and the script version it was begun against stay fixed for the
+/// draft, whatever reloads happen.
 struct Draft {
     input: Entity<InputState>,
-    line: String,
+    target: Target,
     version: ScriptVersion,
+}
+
+/// What a [`Draft`] is saved as.
+#[derive(Debug, Clone, PartialEq)]
+enum Target {
+    /// The text of the line with this id.
+    Text(String),
+    /// A new line starting at this film time.
+    New(f64),
 }
 
 pub struct RecordingWindow {
@@ -575,6 +596,9 @@ pub struct RecordingWindow {
     script_problem: Option<String>,
     inputs_checked_at: Option<f64>,
     editing: Option<Draft>,
+    /// Whether the film rests where F or W stopped it, and not where the
+    /// current line's take would start.
+    film_left: bool,
     watcher: Option<Watcher>,
     checks: Checks,
     /// The `[check]` settings and preprocessing the check worker was made
@@ -729,6 +753,7 @@ impl RecordingWindow {
             script_problem: None,
             inputs_checked_at: None,
             editing: None,
+            film_left: false,
             watcher,
             checks,
             checks_for,
@@ -1033,6 +1058,10 @@ impl RecordingWindow {
                 end: snapshot.end,
             });
         }
+        // The current line is not the one being written.
+        if self.new_line_at().is_some() {
+            return None;
+        }
         let line = self.line_state()?;
         Some(prompter::Reading {
             text: &line.text,
@@ -1048,6 +1077,10 @@ impl RecordingWindow {
             return cues;
         }
         let lines = &self.project.script.lines;
+        if let Some(start) = self.new_line_at() {
+            let next = lines.iter().find(|line| line.start > start);
+            return (None, next.map(|line| line.text.as_str()));
+        }
         (
             lines.get(self.line).and_then(|line| line.note.as_deref()),
             lines.get(self.line + 1).map(|line| line.text.as_str()),
@@ -1078,6 +1111,20 @@ impl RecordingWindow {
         } else {
             KEY_HINTS
         }
+    }
+
+    /// The key hints along the bottom edge: one element per key, so a row
+    /// never ends between a key and what it does.
+    fn render_key_hints(&self) -> gpui_kit::Div {
+        div()
+            .px(px(16.))
+            .py(px(8.))
+            .text_size(px(13.))
+            .text_color(rgb(colors::DIM))
+            .flex()
+            .flex_wrap()
+            .gap_x(px(4.))
+            .children(self.key_hints().split_inclusive(" ·").map(str::trim))
     }
 
     /// Why no take may start now: the script, the input, or a film that
@@ -1212,7 +1259,7 @@ impl RecordingWindow {
             .min(count.saturating_sub(1));
         let problems = tw::validate(&self.project.script, self.project.film_duration());
         self.script_problem = if count == 0 {
-            Some("The script has no lines yet; add them to script.toml.".to_owned())
+            Some(compose::NO_LINES.to_owned())
         } else if problems.is_empty() {
             None
         } else {
@@ -1263,18 +1310,23 @@ impl RecordingWindow {
         self.inputs_checked_at = Some(self.media.host_now_s());
     }
 
-    /// Rests the film where the current line's take would start.
+    /// Rests the film where the current line's take would start, or at its
+    /// first frame in a script without lines.
     fn park(&mut self) {
-        let Some(line) = self.project.script.lines.get(self.line) else {
-            return;
-        };
+        self.film_left = false;
+        let film_s = self.preroll_s().unwrap_or(0.0);
+        self.recorder.park(&mut *self.media, film_s);
+    }
+
+    /// Where the film starts for the current line, a pre-roll before it.
+    fn preroll_s(&self) -> Option<f64> {
+        let line = self.project.script.lines.get(self.line)?;
         let rec = &self.project.config.record;
         let end = self
             .project
             .script
             .slot_end(self.line, self.project.film_duration());
-        let plan = plan_take(line.start, end, rec.preroll_s, rec.tail_s);
-        self.recorder.park(&mut *self.media, plan.film_from_s);
+        Some(plan_take(line.start, end, rec.preroll_s, rec.tail_s).film_from_s)
     }
 
     fn start_take(&mut self) {
@@ -1315,6 +1367,8 @@ impl RecordingWindow {
             whole_passage,
         ) {
             self.message = Some(err);
+        } else {
+            self.film_back_to_line();
         }
         self.snapshot_take_route();
         self.reading = self.recorder.passage_reading().map(|(index, _)| index);
@@ -1483,6 +1537,9 @@ impl RecordingWindow {
         if update.film_waiting {
             self.film.playback_refused();
         }
+        if update.film_ended {
+            self.park();
+        }
         if let (Some(take), Some(peak)) = (&update.committed, update.peak_dbfs) {
             self.take_peaks.insert((take.line.clone(), take.take), peak);
         }
@@ -1582,7 +1639,11 @@ impl RecordingWindow {
                 .cloned()
         });
         let Some(take) = take else {
-            self.message = Some("This line has no take to play yet.".to_owned());
+            self.message = Some(if self.project.script.lines.is_empty() {
+                compose::NO_LINES.to_owned()
+            } else {
+                "This line has no take to play yet.".to_owned()
+            });
             cx.notify();
             return;
         };
@@ -1601,28 +1662,14 @@ impl RecordingWindow {
                 .start_playback(&mut *self.media, &self.project, self.line, &take)
         {
             self.message = Some(err);
+        } else {
+            self.film_back_to_line();
         }
         cx.notify();
     }
 
     fn mark(&mut self, _: &MarkStart, _: &mut Window, cx: &mut Context<Self>) {
-        self.other_action();
-        cx.notify();
-        if self.recorder.is_recording_passage() {
-            self.message = Some(
-                "M is off during a passage take: its lines keep the slots it started with."
-                    .to_owned(),
-            );
-            return;
-        }
-        let Some(playhead) = self.recorder.playhead_s(&*self.media) else {
-            self.message = Some(
-                "M sets the line's start while the film plays: record (Space) or play in context (P)."
-                    .to_owned(),
-            );
-            return;
-        };
-        let Some(id) = self.line_id().map(str::to_owned) else {
+        let Some((id, playhead)) = self.playhead_to_mark("M", "start", cx) else {
             return;
         };
         let script = &self.project.script;
@@ -1632,6 +1679,38 @@ impl RecordingWindow {
         let version = self.version;
         let what = format!("start {start:.3} s");
         self.write_field(&id, Field::Start(start), &what, &version, "Try again.");
+    }
+
+    /// The current line and the film's playhead, for the key that sets the
+    /// line's `edge` there. Without them the message says why.
+    fn playhead_to_mark(
+        &mut self,
+        key: &str,
+        edge: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, f64)> {
+        self.other_action();
+        cx.notify();
+        if self.recorder.is_recording_passage() {
+            self.message = Some(format!(
+                "{key} is off during a passage take: its lines keep the slots it started with."
+            ));
+            return None;
+        }
+        let Some(playhead) = self.recorder.playhead_s(&*self.media) else {
+            self.message = Some(format!(
+                "{key} sets the line's {edge} while the film plays: play it (F), play in context (P) or record (Space)."
+            ));
+            return None;
+        };
+        let Some(id) = self.line_id().map(str::to_owned) else {
+            self.message = Some(compose::NO_LINES.to_owned());
+            return None;
+        };
+        if self.times_another_film(key) {
+            return None;
+        }
+        Some((id, playhead))
     }
 
     /// Writes one field of a line against `version`; a file changed on disk
@@ -1675,8 +1754,18 @@ impl RecordingWindow {
         let Some(line) = self.project.script.lines.get(self.line) else {
             return;
         };
-        let text = line.text.clone();
-        let id = line.id.clone();
+        let (text, id) = (line.text.clone(), line.id.clone());
+        self.open_field(text, Target::Text(id), window, cx);
+    }
+
+    /// Opens the text field with `text`, to be saved as `target`.
+    fn open_field(
+        &mut self,
+        text: String,
+        target: Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
         let subscription = cx.subscribe_in(&input, window, |view, _, event, window, cx| {
             if let InputEvent::PressEnter { .. } = event {
@@ -1687,7 +1776,7 @@ impl RecordingWindow {
         input.update(cx, |input, cx| input.focus(window, cx));
         self.editing = Some(Draft {
             input,
-            line: id,
+            target,
             version: self.version,
         });
         cx.notify();
@@ -1701,7 +1790,15 @@ impl RecordingWindow {
             return;
         };
         let text = draft.input.read(cx).value().trim().to_owned();
-        let (id, version) = (draft.line.clone(), draft.version);
+        let version = draft.version;
+        let id = match &draft.target {
+            Target::Text(id) => id.clone(),
+            Target::New(start) => {
+                let start = *start;
+                self.save_new_line(start, text, &version, window, cx);
+                return;
+            }
+        };
         if self.project.script.position(&id).is_none() {
             self.message = Some(format!(
                 "{id} is no longer in the script, so the edit was not saved; press Esc."
@@ -1721,7 +1818,12 @@ impl RecordingWindow {
     }
 
     fn cancel_edit(&mut self, _: &CancelEdit, window: &mut Window, cx: &mut Context<Self>) {
+        let new = self.new_line_at().is_some();
         self.close_editor(window, cx);
+        // The film showed where the new line would start.
+        if new && !self.film_left {
+            self.park();
+        }
     }
 
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1753,6 +1855,10 @@ impl RecordingWindow {
             Some(next) if next != self.line => self.go_to_line(next, cx),
             Some(_) => {
                 self.message = Some("Every other line has a chosen take.".to_owned());
+                cx.notify();
+            }
+            None if self.project.script.lines.is_empty() => {
+                self.message = Some(compose::NO_LINES.to_owned());
                 cx.notify();
             }
             None => {
@@ -2135,7 +2241,7 @@ fn window_actions(
 }
 
 /// The keys for lines and takes: record, choose and play (with Shift the
-/// whole passage), mark, edit and the arrows.
+/// whole passage), the film by itself, mark, write, edit and the arrows.
 fn take_actions(
     root: gpui_kit::Stateful<gpui_kit::Div>,
     cx: &mut Context<RecordingWindow>,
@@ -2147,8 +2253,11 @@ fn take_actions(
         .on_action(cx.listener(RecordingWindow::choose_passage))
         .on_action(cx.listener(RecordingWindow::play))
         .on_action(cx.listener(RecordingWindow::play_passage))
+        .on_action(cx.listener(RecordingWindow::play_film))
+        .on_action(cx.listener(RecordingWindow::write_line))
         .on_action(cx.listener(RecordingWindow::say_words))
         .on_action(cx.listener(RecordingWindow::mark))
+        .on_action(cx.listener(RecordingWindow::mark_end))
         .on_action(cx.listener(RecordingWindow::edit))
         .on_action(cx.listener(RecordingWindow::cancel_edit))
         .on_action(cx.listener(|view, _: &PrevLine, _, cx| view.move_line(-1, cx)))
@@ -2186,7 +2295,12 @@ impl Render for RecordingWindow {
             .film_replaced_note()
             .filter(|note| self.blocked() != Some(*note));
         let film = recorder::join(film, replaced.map(str::to_owned));
-        let shown = recorder::join(self.message.clone(), film);
+        // Nor is a message that only repeats why recording is off.
+        let message = self
+            .message
+            .clone()
+            .filter(|message| self.blocked() != Some(message.as_str()));
+        let shown = recorder::join(message, film);
         let prompter = prompter::Prompter {
             film_s,
             reading: self.prompter_line(),
@@ -2201,6 +2315,7 @@ impl Render for RecordingWindow {
             blocked: self.blocked(),
             message: shown.as_deref(),
             editor: self.editing.as_ref().map(|draft| &draft.input),
+            new_line_at: self.new_line_at(),
             scroll_rows,
         };
         let text = prompter.reading.map(|reading| reading.text.to_owned());
@@ -2239,6 +2354,8 @@ impl Render for RecordingWindow {
                         div()
                             .flex_1()
                             .min_w(px(0.))
+                            // A long message never covers the key hints.
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
                             .child(video::video(frame, count_in, recording))
@@ -2250,14 +2367,7 @@ impl Render for RecordingWindow {
             )
             .children(model_view)
             .children(offer)
-            .child(
-                div()
-                    .px(px(16.))
-                    .py(px(8.))
-                    .text_size(px(13.))
-                    .text_color(rgb(colors::DIM))
-                    .child(self.key_hints()),
-            )
+            .child(self.render_key_hints())
     }
 }
 

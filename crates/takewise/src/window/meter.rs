@@ -90,8 +90,10 @@ pub fn bar(level: Option<f64>, hold: Option<f64>, width: f32, height: f32) -> An
     let (low, high) = TARGET_BAND_DBFS;
     let band_from = fraction(low);
     let band_to = fraction(high);
-    div()
-        .relative()
+    let mut bar = div();
+    // Where there is no room, the bar gives way before the text beside it.
+    bar.style().flex_shrink = Some(20.);
+    bar.relative()
         .w(px(width))
         .h(px(height))
         .rounded(px(height / 2.0))
@@ -137,16 +139,25 @@ pub fn main_meter(level: Option<f64>, hold: Option<f64>, near_clip: bool) -> Any
         .flex_row()
         .items_center()
         .gap(px(8.))
+        .min_w(px(120.))
         .child(bar(level, hold, 140., 8.))
-        .child("mic")
-        .child(div().size(px(10.)).rounded_full().bg(rgb(if near_clip {
-            colors::RECORD
-        } else {
-            colors::SELECTED
-        })))
+        .child(div().flex_none().child("mic"))
+        .child(
+            div()
+                .flex_none()
+                .size(px(10.))
+                .rounded_full()
+                .bg(rgb(if near_clip {
+                    colors::RECORD
+                } else {
+                    colors::SELECTED
+                })),
+        )
         .when(near_clip, |el| {
             el.child(
                 div()
+                    .min_w(px(0.))
+                    .truncate()
                     .text_color(rgb(colors::RECORD))
                     .child("near clipping · K clears"),
             )

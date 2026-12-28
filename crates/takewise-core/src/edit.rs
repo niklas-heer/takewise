@@ -7,7 +7,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use sha2::{Digest as _, Sha256};
-use toml_edit::{DocumentMut, Item, TableLike, Value};
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
 
 use crate::error::{Error, Result, io};
 use crate::film::FilmChange;
@@ -17,7 +17,9 @@ use crate::project::{
     parse_script, read_config, read_script_bytes,
 };
 use crate::pronounce::Pronunciation;
-use crate::script::validate;
+use crate::script::{Problem, Script, validate};
+use crate::spelling::without_accent;
+use crate::takes::lines_with_takes;
 
 /// One field of one line.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,9 +81,263 @@ pub fn set_line_field(
     field: Field,
     expected: Option<&ScriptVersion>,
 ) -> Result<ScriptVersion> {
+    let edited = edit_script(dir, expected, |_, doc| {
+        let table = doc
+            .get_mut("line")
+            .and_then(Item::as_array_of_tables_mut)
+            .and_then(|lines| {
+                lines
+                    .iter_mut()
+                    .find(|table| table.get("id").and_then(Item::as_str) == Some(line_id))
+            })
+            .ok_or_else(|| Error::UnknownLine(line_id.to_owned()))?;
+        match field {
+            Field::Text(text) => set_value(table, "text", Some(Value::from(text))),
+            Field::Start(start) => set_value(table, "start", Some(Value::from(start))),
+            Field::End(end) => set_value(table, "end", end.map(Value::from)),
+            Field::Note(note) => set_value(table, "note", note.map(Value::from)),
+        }
+        Ok(())
+    })?;
+    Ok(edited.version)
+}
+
+/// A line to add to the script (see [`add_line`]).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NewLine {
+    /// Film time in seconds where the line begins.
+    pub start: f64,
+    pub text: String,
+    pub end: Option<f64>,
+    /// The line's id; without one it is made from the text's first words.
+    pub id: Option<String>,
+    pub note: Option<String>,
+}
+
+/// What [`add_line`] added.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddedLine {
+    pub id: String,
+    pub version: ScriptVersion,
+    /// The lines whose slots the new line's slot overlaps, in script order:
+    /// only an explicit `end` makes two slots overlap. Nothing about those
+    /// lines was changed.
+    pub overlaps: Vec<String>,
+}
+
+/// Adds a line to `script.toml` at its place in start order, keeping every
+/// comment and the layout of the rest, with the version check and the rule
+/// of [`set_line_field`] that an edit must not introduce a validation
+/// problem.
+///
+/// Takes are found by their line's id, also those of a line that has left
+/// the script. So an id made from the text avoids every id that has takes,
+/// and a given one that has some is refused with [`Error::LineHasTakes`]:
+/// the new line would otherwise adopt the old line's takes.
+pub fn add_line(dir: &Path, line: &NewLine, expected: Option<&ScriptVersion>) -> Result<AddedLine> {
+    let mut id = String::new();
+    let edited = edit_script(dir, expected, |script, doc| {
+        let recorded = lines_with_takes(dir)?;
+        id = match &line.id {
+            Some(id) => {
+                if script.position(id).is_some() {
+                    return Err(invalid(id, "duplicate-id", "is already in the script"));
+                }
+                if recorded.contains(id) {
+                    return Err(Error::LineHasTakes(id.clone()));
+                }
+                id.clone()
+            }
+            None => free_id(&line.text, |id| {
+                script.position(id).is_some() || recorded.contains(id)
+            }),
+        };
+        if line.text.trim().is_empty() {
+            return Err(invalid(&id, "empty-text", "has no text to speak"));
+        }
+        insert_line(doc, &id, line).map_err(|message| Error::Parse {
+            path: dir.join(SCRIPT_FILE),
+            message,
+        })
+    })?;
+    let overlaps = edited
+        .script
+        .position(&id)
+        .map(|idx| edited.script.overlaps(idx, edited.film_duration))
+        .unwrap_or_default();
+    Ok(AddedLine {
+        id,
+        version: edited.version,
+        overlaps,
+    })
+}
+
+fn invalid(id: &str, code: &'static str, what: &str) -> Error {
+    Error::Invalid(vec![Problem::new(
+        Some(id),
+        code,
+        format!("line {id:?} {what}"),
+    )])
+}
+
+/// Puts the new line's table before the first line that starts later.
+fn insert_line(doc: &mut DocumentMut, id: &str, line: &NewLine) -> Result<(), String> {
+    let mut table = Table::new();
+    // `+ 0.0` writes a negative zero as `0.0`.
+    let start = line.start + 0.0;
+    let fields = [
+        ("id", Some(Value::from(id))),
+        ("start", Some(Value::from(start))),
+        ("end", line.end.map(Value::from)),
+        ("text", Some(Value::from(line.text.as_str()))),
+        ("note", line.note.as_deref().map(Value::from)),
+    ];
+    for (key, value) in fields {
+        if value.is_some() {
+            set_value(&mut table, key, value);
+        }
+    }
+
+    let trailing = doc.trailing().as_str().unwrap_or_default().to_owned();
+    let lines = doc
+        .entry("line")
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or("the lines are not [[line]] tables, so none can be added")?;
+    let later = lines.iter().position(|other| {
+        let start = other.get("start").and_then(Item::as_value);
+        start
+            .and_then(|start| {
+                start.as_float().or_else(|| {
+                    #[allow(clippy::cast_precision_loss)]
+                    start.as_integer().map(|whole| whole as f64)
+                })
+            })
+            .is_some_and(|start| start > line.start)
+    });
+    let first = lines.is_empty();
+    // A blank line before the table, except at the file's top.
+    let mut before = "\n".to_owned();
+    match later {
+        // The file's own comment, which a blank line sets apart from the
+        // first line's, stays at the top.
+        Some(0) => {
+            let next = lines.get_mut(0).ok_or("the first line is gone")?;
+            let prefix = next
+                .decor()
+                .prefix()
+                .and_then(toml_edit::RawString::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let (header, own) = prefix
+                .rfind("\n\n")
+                .map_or(("", prefix.as_str()), |at| prefix.split_at(at + 2));
+            header.clone_into(&mut before);
+            next.decor_mut().set_prefix(format!("\n{own}"));
+        }
+        // A script without lines is all comment (`init` writes how a line
+        // looks), and the first line follows it.
+        None if first => {
+            before.clone_from(&trailing);
+            if !trailing.is_empty() {
+                before.push_str(if trailing.ends_with('\n') {
+                    "\n"
+                } else {
+                    "\n\n"
+                });
+            }
+        }
+        _ => {}
+    }
+    table.decor_mut().set_prefix(before);
+    match later {
+        Some(idx) => lines.insert(idx, table),
+        None => lines.push(table),
+    }
+    if first {
+        doc.set_trailing("");
+    }
+    Ok(())
+}
+
+/// How many of a text's words an id is made from, and how long it gets.
+const ID_WORDS: usize = 4;
+const ID_CHARS: usize = 32;
+
+/// An id made from the first words of `text` that is not `taken`: a number
+/// is added until it is free. A text without a letter an id can have gives
+/// `line`.
+fn free_id(text: &str, taken: impl Fn(&str) -> bool) -> String {
+    let base = id_from(text).unwrap_or_else(|| "line".to_owned());
+    if !taken(&base) {
+        return base;
+    }
+    let mut number = 2_u64;
+    loop {
+        let id = format!("{base}-{number}");
+        if !taken(&id) {
+            return id;
+        }
+        number += 1;
+    }
+}
+
+/// The first words of `text` in the characters an id may have: umlauts are
+/// written out, accents dropped, and other characters left out ("it's"
+/// gives `its`). `None` without a letter.
+fn id_from(text: &str) -> Option<String> {
+    let mut id = String::new();
+    let words = text
+        .split(|c: char| c.is_whitespace() || matches!(c, '-' | '–' | '—' | '/' | '…'))
+        .map(id_word)
+        .filter(|word| !word.is_empty());
+    for word in words.take(ID_WORDS) {
+        if id.is_empty() {
+            id = word.chars().take(ID_CHARS).collect();
+        } else if id.len() + 1 + word.len() <= ID_CHARS {
+            id.push('-');
+            id.push_str(&word);
+        } else {
+            break;
+        }
+    }
+    id.bytes().any(|b| b.is_ascii_lowercase()).then_some(id)
+}
+
+fn id_word(word: &str) -> String {
+    let mut out = String::new();
+    for c in word.chars().flat_map(char::to_lowercase) {
+        match c {
+            'ä' | 'æ' => out.push_str("ae"),
+            'ö' | 'œ' => out.push_str("oe"),
+            'ü' => out.push_str("ue"),
+            'ß' => out.push_str("ss"),
+            _ => out.extend(Some(without_accent(c)).filter(char::is_ascii_alphanumeric)),
+        }
+    }
+    out
+}
+
+/// A script edit that was written.
+struct Edited {
+    version: ScriptVersion,
+    script: Script,
+    film_duration: f64,
+}
+
+/// Edits `script.toml` with `edit`, which gets the script and its document
+/// as read under the lock. The edit is rejected when `expected` no longer
+/// matches the file or when it introduces a validation problem; otherwise
+/// the file is replaced atomically.
+fn edit_script(
+    dir: &Path,
+    expected: Option<&ScriptVersion>,
+    edit: impl FnOnce(&Script, &mut DocumentMut) -> Result<()>,
+) -> Result<Edited> {
     let path = dir.join(SCRIPT_FILE);
-    let config = read_config(dir)?;
     let _guard = lock(dir)?;
+    // Under the lock as well: `set_film` can change the film's length.
+    let config = read_config(dir)?;
 
     let bytes = read_script_bytes(dir)?;
     if expected.is_some_and(|version| *version != ScriptVersion::of(&bytes)) {
@@ -98,22 +354,7 @@ pub fn set_line_field(
             path: path.clone(),
             message: err.to_string(),
         })?;
-
-    let table = doc
-        .get_mut("line")
-        .and_then(Item::as_array_of_tables_mut)
-        .and_then(|lines| {
-            lines
-                .iter_mut()
-                .find(|table| table.get("id").and_then(Item::as_str) == Some(line_id))
-        })
-        .ok_or_else(|| Error::UnknownLine(line_id.to_owned()))?;
-    match field {
-        Field::Text(text) => set_value(table, "text", Some(Value::from(text))),
-        Field::Start(start) => set_value(table, "start", Some(Value::from(start))),
-        Field::End(end) => set_value(table, "end", end.map(Value::from)),
-        Field::Note(note) => set_value(table, "note", note.map(Value::from)),
-    }
+    edit(&before, &mut doc)?;
 
     let edited = doc.to_string();
     let after = parse_script(&path, &edited)?;
@@ -131,7 +372,11 @@ pub fn set_line_field(
     }
 
     write_atomic(&path, edited.as_bytes())?;
-    Ok(ScriptVersion::of(edited.as_bytes()))
+    Ok(Edited {
+        version: ScriptVersion::of(edited.as_bytes()),
+        script: after,
+        film_duration: duration,
+    })
 }
 
 /// Points the project at a render of its film: `film` is stored as given
@@ -750,6 +995,239 @@ text = "Third."
             "{problems:?}"
         );
         assert_eq!(script_text(&dir), SCRIPT);
+    }
+
+    fn new_line(start: f64, text: &str) -> NewLine {
+        NewLine {
+            start,
+            text: text.to_owned(),
+            ..NewLine::default()
+        }
+    }
+
+    fn ids(dir: &Path) -> Vec<String> {
+        let script = crate::project::read_script(dir).unwrap();
+        script.lines.into_iter().map(|line| line.id).collect()
+    }
+
+    #[test]
+    fn add_line_goes_to_its_place_and_keeps_the_rest() {
+        let (_tmp, dir) = project();
+        let seen = script_version(&dir).unwrap();
+        let line = NewLine {
+            end: Some(9.0),
+            note: Some("slowly".to_owned()),
+            ..new_line(7.25, "It's a new line, right here.")
+        };
+        let added = add_line(&dir, &line, Some(&seen)).unwrap();
+        assert_eq!(added.id, "its-a-new-line");
+        assert_eq!(added.version, script_version(&dir).unwrap());
+        assert_eq!(added.overlaps, Vec::<String>::new());
+        let table = "\n[[line]]\nid = \"its-a-new-line\"\nstart = 7.25\nend = 9.0\n\
+                     text = \"It's a new line, right here.\"\nnote = \"slowly\"\n";
+        assert_eq!(
+            script_text(&dir),
+            SCRIPT.replace("note = \"warm\"\n", &format!("note = \"warm\"\n{table}"))
+        );
+    }
+
+    #[test]
+    fn add_line_at_the_end_and_before_the_first_line() {
+        let (_tmp, dir) = project();
+        set_line_field(&dir, "hook", Field::Start(1.0), None).unwrap();
+        let trailing = format!("{}\n# the outro comes later\n", script_text(&dir));
+        fs::write(dir.join("script.toml"), &trailing).unwrap();
+        add_line(&dir, &new_line(20.0, "Last."), None).unwrap();
+        add_line(&dir, &new_line(0.0, "Very first."), None).unwrap();
+        assert_eq!(
+            ids(&dir),
+            ["very-first", "hook", "today", "question", "last"]
+        );
+        let text = script_text(&dir);
+        assert!(
+            text.starts_with(
+                "# Kindred promo narration\n# drafted by an agent\n\n[[line]]\nid = \"very-first\"\n\
+                 start = 0.0\ntext = \"Very first.\"\n\n[[line]]\nid = \"hook\"\n"
+            ),
+            "the file's comment stays at the top: {text}"
+        );
+        for comment in [
+            "# keep this comment",
+            "# the second line\n[[line]]\nid = \"today\"",
+        ] {
+            assert!(text.contains(comment), "{comment} in {text}");
+        }
+        assert!(text.ends_with("# the outro comes later\n"), "{text}");
+    }
+
+    #[test]
+    fn a_comment_on_the_first_line_stays_with_it() {
+        let (_tmp, dir) = project();
+        fs::write(
+            dir.join("script.toml"),
+            "# about a\n[[line]]\nid = \"a\"\nstart = 5\ntext = \"A.\"\n",
+        )
+        .unwrap();
+        add_line(&dir, &new_line(1.0, "Before."), None).unwrap();
+        assert_eq!(
+            script_text(&dir),
+            "[[line]]\nid = \"before\"\nstart = 1.0\ntext = \"Before.\"\n\n\
+             # about a\n[[line]]\nid = \"a\"\nstart = 5\ntext = \"A.\"\n"
+        );
+    }
+
+    #[test]
+    fn add_line_starts_an_empty_script() {
+        let (_tmp, dir) = project();
+        let path = dir.join("script.toml");
+        let table = "[[line]]\nid = \"hello-there\"\nstart = 2.0\ntext = \"Hello there.\"\n";
+        // As `init` writes it: how a line looks, all in comments.
+        let other = dir.with_file_name("new.takewise");
+        let info = crate::project::read_config(&dir).unwrap().film_info;
+        Project::init(&other, Path::new("film.mp4"), info).unwrap();
+        let header = script_text(&other);
+        add_line(&other, &new_line(2.0, "Hello there."), None).unwrap();
+        assert_eq!(script_text(&other), format!("{header}\n{table}"));
+        // An empty file, a comment without a newline, and no file at all.
+        for (before, after) in [
+            (Some(""), table.to_owned()),
+            (Some("# mine"), format!("# mine\n\n{table}")),
+            (None, table.to_owned()),
+        ] {
+            match before {
+                Some(text) => fs::write(&path, text).unwrap(),
+                None => fs::remove_file(&path).unwrap(),
+            }
+            add_line(&dir, &new_line(2.0, "Hello there."), None).unwrap();
+            assert_eq!(script_text(&dir), after, "from {before:?}");
+        }
+        // The next line goes after it.
+        add_line(&dir, &new_line(5.0, "Hello there."), None).unwrap();
+        assert_eq!(ids(&dir), ["hello-there", "hello-there-2"]);
+    }
+
+    #[test]
+    fn add_line_refuses_what_would_be_invalid_and_writes_nothing() {
+        let (_tmp, dir) = project();
+        let before = script_text(&dir);
+        let with_id = |id: &str| NewLine {
+            id: Some(id.to_owned()),
+            ..new_line(7.0, "Words.")
+        };
+        for (line, code) in [
+            (new_line(5.0, "At the start of today."), "unordered"),
+            (new_line(51.5, "After the film."), "out-of-film"),
+            (new_line(-1.0, "Before the film."), "out-of-film"),
+            (new_line(f64::NAN, "Nowhere."), "out-of-film"),
+            (new_line(7.0, "  "), "empty-text"),
+            (with_id("Not an id"), "bad-id"),
+            (with_id("today"), "duplicate-id"),
+            (
+                NewLine {
+                    end: Some(6.0),
+                    ..new_line(7.0, "Ends early.")
+                },
+                "empty-slot",
+            ),
+        ] {
+            let err = add_line(&dir, &line, None).unwrap_err();
+            let Error::Invalid(problems) = &err else {
+                panic!("expected {code}, got {err:?}");
+            };
+            assert!(problems.iter().any(|p| p.code == code), "{code}: {err}");
+        }
+        let seen = ScriptVersion::of(b"an older script");
+        let err = add_line(&dir, &new_line(7.0, "Words."), Some(&seen)).unwrap_err();
+        assert!(matches!(err, Error::ScriptChanged), "{err:?}");
+        assert_eq!(script_text(&dir), before);
+
+        // Lines that are no [[line]] tables are left alone.
+        let inline = "line = [{ id = \"a\", start = 1.0, text = \"A.\" }]\n";
+        fs::write(dir.join("script.toml"), inline).unwrap();
+        let err = add_line(&dir, &new_line(7.0, "Words."), None).unwrap_err();
+        assert_eq!(err.code(), "parse");
+        assert_eq!(script_text(&dir), inline);
+    }
+
+    #[test]
+    fn add_line_goes_into_a_script_that_already_has_a_problem() {
+        let (_tmp, dir) = project();
+        let script = SCRIPT.replace("start = 10", "start = 90");
+        fs::write(dir.join("script.toml"), script).unwrap();
+        add_line(&dir, &new_line(7.0, "Fine."), None).unwrap();
+        assert_eq!(ids(&dir), ["hook", "today", "fine", "question"]);
+    }
+
+    #[test]
+    fn a_new_line_never_adopts_an_old_lines_takes() {
+        use crate::{Event, EventKind, append};
+        let (_tmp, dir) = project();
+        // `old-line` is only in the ledger, `old-line-2` has a take's file
+        // and `old-line-3` a take a crash left behind.
+        let chosen = EventKind::Chosen(crate::Chosen {
+            by: "narrator".to_owned(),
+        });
+        append(&dir, &Event::new("old-line", 1, chosen)).unwrap();
+        for file in ["old-line-2/001.wav", "old-line-3/.x.wav.partial"] {
+            let path = dir.join("takes").join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, b"").unwrap();
+        }
+        // A folder without a take holds nothing to adopt.
+        fs::create_dir_all(dir.join("takes/free")).unwrap();
+
+        let added = add_line(&dir, &new_line(7.0, "Old line."), None).unwrap();
+        assert_eq!(added.id, "old-line-4");
+        for id in ["old-line", "old-line-2", "old-line-3"] {
+            let line = NewLine {
+                id: Some(id.to_owned()),
+                ..new_line(8.0, "Another.")
+            };
+            let err = add_line(&dir, &line, None).unwrap_err();
+            assert!(matches!(&err, Error::LineHasTakes(line) if line == id));
+            assert!(err.to_string().contains("choose another id"), "{err}");
+        }
+        let line = NewLine {
+            id: Some("free".to_owned()),
+            ..new_line(8.0, "Another.")
+        };
+        assert_eq!(add_line(&dir, &line, None).unwrap().id, "free");
+    }
+
+    #[test]
+    fn add_line_names_the_lines_it_overlaps() {
+        let (_tmp, dir) = project();
+        set_line_field(&dir, "today", Field::End(Some(9.0)), None).unwrap();
+        let added = add_line(&dir, &new_line(7.0, "Inside today."), None).unwrap();
+        assert_eq!(added.overlaps, ["today"]);
+        let script = crate::project::read_script(&dir).unwrap();
+        assert_eq!(script.lines[1].end, Some(9.0), "today keeps its end");
+        let long = NewLine {
+            end: Some(12.0),
+            ..new_line(9.0, "Into the question.")
+        };
+        assert_eq!(add_line(&dir, &long, None).unwrap().overlaps, ["question"]);
+    }
+
+    #[test]
+    fn ids_come_from_the_first_words() {
+        for (text, id) in [
+            ("I put our whole family tree together.", "i-put-our-whole"),
+            ("Über die Größe", "ueber-die-groesse"),
+            ("Café – déjà vu!", "cafe-deja-vu"),
+            ("3, 2, 1, lift-off", "3-2-1-lift"),
+            ("1969", "line"),
+            ("東京へ", "line"),
+            ("...", "line"),
+            (
+                "Donaudampfschifffahrtsgesellschaftskapitän ahoy",
+                "donaudampfschifffahrtsgesellscha",
+            ),
+        ] {
+            let made = free_id(text, |_| false);
+            assert_eq!(made, id, "{text}");
+            assert!(crate::script::is_valid_id(&made), "{made}");
+        }
     }
 
     #[test]

@@ -9,8 +9,8 @@ use serde::Serialize;
 use serde_json::json;
 use takewise_core::{
     self as tw, AvailableInput, CalibrationInfo, CheckConfig, Cue, ExportOptions, Field, FilmInfo,
-    Judgment, LineState, Problem, Project, Pronunciation, RepairReport, Route, ScriptVersion,
-    State, Verdict, check_input,
+    Judgment, LineState, NewLine, Problem, Project, Pronunciation, RepairReport, Route,
+    ScriptVersion, State, Verdict, check_input,
 };
 use takewise_media::{DeviceInfo, Transport};
 
@@ -194,6 +194,30 @@ enum ModelsCommand {
 
 #[derive(Debug, Subcommand)]
 enum ScriptCommand {
+    /// Add a line at its place in start order, keeping the file's comments and layout.
+    #[command(allow_negative_numbers = true)]
+    Add {
+        dir: PathBuf,
+        /// Film time in seconds where the line begins.
+        #[arg(long)]
+        start: f64,
+        /// The words to speak.
+        #[arg(long)]
+        text: String,
+        /// Film time in seconds where the slot ends; without it, at the
+        /// next line's start or the film's end.
+        #[arg(long)]
+        end: Option<f64>,
+        /// The line's id; without it, made from the text's first words.
+        #[arg(long)]
+        id: Option<String>,
+        /// A direction for the narrator.
+        #[arg(long)]
+        note: Option<String>,
+        /// Refuse the edit unless script.toml still has this version (from `status`).
+        #[arg(long)]
+        expect: Option<ScriptVersion>,
+    },
     /// Change one field of one line, keeping the file's comments and layout.
     #[command(allow_negative_numbers = true)]
     #[command(group(ArgGroup::new("field").required(true).args(["text", "start", "end", "note", "clear_end", "clear_note"])))]
@@ -306,33 +330,7 @@ pub fn run(cli: Cli) -> Result<Outcome, CliError> {
             refresh_film,
         } => status(&dir, strict, repair, refresh_film),
         Command::Film { dir, film } => film_command(&dir, film.as_deref()),
-        Command::Script {
-            command:
-                ScriptCommand::Set {
-                    dir,
-                    line,
-                    text,
-                    start,
-                    end,
-                    note,
-                    clear_end,
-                    clear_note,
-                    expect,
-                },
-        } => {
-            let field = match (text, start, end, note) {
-                (Some(text), ..) => Field::Text(text),
-                (_, Some(start), ..) => Field::Start(start),
-                (_, _, Some(end), _) => Field::End(Some(end)),
-                (.., Some(note)) => Field::Note(Some(note)),
-                _ if clear_end => Field::End(None),
-                _ => {
-                    debug_assert!(clear_note);
-                    Field::Note(None)
-                }
-            };
-            script_set(&dir, &line, field, expect.as_ref())
-        }
+        Command::Script { command } => script(command),
         Command::Pronounce(args) => pronounce(args),
         Command::Check {
             dir,
@@ -604,7 +602,7 @@ pub(crate) fn init(dir: &Path, film_arg: &Path) -> Result<Outcome, CliError> {
         },
     )?;
     let mut text = format!(
-        "Created {} for {} ({:.1} s). Write the lines into script.toml.",
+        "Created {} for {} ({:.1} s). Write the lines into script.toml, add them with `takewise script add`, or write them in the recording window (F plays the film, W writes a line).",
         dir.display(),
         film_path.display(),
         project.config.film_info.duration_s
@@ -876,6 +874,74 @@ fn status_text(project: &Project, data: &StatusData) -> String {
         );
     }
     text
+}
+
+/// `takewise script`: adds a line or changes one field of one.
+fn script(command: ScriptCommand) -> Result<Outcome, CliError> {
+    match command {
+        ScriptCommand::Add {
+            dir,
+            start,
+            text,
+            end,
+            id,
+            note,
+            expect,
+        } => {
+            let line = NewLine {
+                start,
+                text,
+                end,
+                id,
+                note,
+            };
+            script_add(&dir, &line, expect.as_ref())
+        }
+        ScriptCommand::Set {
+            dir,
+            line,
+            text,
+            start,
+            end,
+            note,
+            clear_end,
+            clear_note,
+            expect,
+        } => {
+            let field = match (text, start, end, note) {
+                (Some(text), ..) => Field::Text(text),
+                (_, Some(start), ..) => Field::Start(start),
+                (_, _, Some(end), _) => Field::End(Some(end)),
+                (.., Some(note)) => Field::Note(Some(note)),
+                _ if clear_end => Field::End(None),
+                _ => {
+                    debug_assert!(clear_note);
+                    Field::Note(None)
+                }
+            };
+            script_set(&dir, &line, field, expect.as_ref())
+        }
+    }
+}
+
+fn script_add(
+    dir: &Path,
+    line: &NewLine,
+    expect: Option<&ScriptVersion>,
+) -> Result<Outcome, CliError> {
+    let added = tw::add_line(dir, line, expect)?;
+    let mut text = format!("Added {} at {} s", added.id, line.start);
+    if !added.overlaps.is_empty() {
+        let _ = write!(text, "; its slot overlaps {}", added.overlaps.join(", "));
+    }
+    Ok(Outcome::new(
+        json!({
+            "line": added.id,
+            "script_version": added.version.to_string(),
+            "overlaps": added.overlaps,
+        }),
+        text,
+    ))
 }
 
 fn script_set(

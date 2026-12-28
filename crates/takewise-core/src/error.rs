@@ -23,6 +23,10 @@ pub enum Error {
     Invalid(Vec<Problem>),
     #[error("no line with id {0:?} in script.toml")]
     UnknownLine(String),
+    #[error(
+        "takes of an earlier line {0:?} are still in the project, and a new line with that id would adopt them; choose another id"
+    )]
+    LineHasTakes(String),
     #[error("line {line:?} has no take {take}")]
     UnknownTake { line: String, take: u32 },
     #[error("{line} take {take}: its file {} is missing", path.display())]
@@ -78,6 +82,7 @@ impl Error {
             Error::ScriptChanged => "script-changed",
             Error::Invalid(_) => "invalid-script",
             Error::UnknownLine(_) => "unknown-line",
+            Error::LineHasTakes(_) => "line-has-takes",
             Error::UnknownTake { .. } => "unknown-take",
             Error::MissingFile { .. } => "missing-file",
             Error::UnknownPassage(_) => "unknown-passage",

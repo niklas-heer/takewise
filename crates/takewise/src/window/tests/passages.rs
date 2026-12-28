@@ -947,6 +947,12 @@ fn m_is_off_during_a_passage_take(cx: &mut TestAppContext) {
     assert_eq!(start_of(&f.dir, "b"), 5.4);
     let shown = message(cx, &f.view);
     assert!(shown.contains("M is off during a passage take"), "{shown}");
+    let before = fs::read_to_string(f.dir.join("script.toml")).expect("script");
+    press(cx, f.window, &["shift-m"]);
+    let after = fs::read_to_string(f.dir.join("script.toml")).expect("script");
+    assert_eq!(after, before);
+    let shown = message(cx, &f.view);
+    assert!(shown.contains("⇧M is off during a passage take"), "{shown}");
     assert!(recording(cx, &f));
     press(cx, f.window, &["space"]);
     cut(cx, &f);

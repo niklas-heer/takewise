@@ -24,6 +24,7 @@ use super::clock::FilmClock;
 use super::levels::Level;
 use super::{Media, RecordingWindow, bind_keys, load};
 
+mod compose;
 mod passages;
 mod rescue;
 
@@ -88,6 +89,8 @@ struct Fake {
     film_failed: Option<String>,
     take_failed: Option<String>,
     film_open_error: Option<String>,
+    /// Why opening a take for playback fails, when it does.
+    take_open_error: Option<String>,
     /// Where the film plays (`None`: the system default).
     film_output: Option<String>,
     /// The take open for playback, if one is.
@@ -113,6 +116,10 @@ struct Fake {
     audible: Vec<(f64, f64)>,
     /// Host times of every pause.
     pauses: Vec<f64>,
+    /// Film time of every seek.
+    seeks: Vec<f64>,
+    /// How many captures were started.
+    captures: usize,
     /// Every file opened for playback, in order.
     opened_takes: Vec<PathBuf>,
     /// Every `take_play_at` call: (`take_s`, `host_s`).
@@ -182,6 +189,7 @@ impl FakeMedia {
             film_failed: None,
             take_failed: None,
             film_open_error: None,
+            take_open_error: None,
             film_output: None,
             take: None,
             take_output_error: None,
@@ -198,6 +206,8 @@ impl FakeMedia {
             muted: false,
             audible: Vec::new(),
             pauses: Vec::new(),
+            seeks: Vec::new(),
+            captures: 0,
             opened_takes: Vec::new(),
             take_plays: Vec::new(),
         })))
@@ -310,7 +320,9 @@ impl Media for FakeMedia {
         let now = fake.now;
         fake.pauses.push(now);
     }
-    fn film_seek(&mut self, _: f64) {}
+    fn film_seek(&mut self, film_s: f64) {
+        self.0.borrow_mut().seeks.push(film_s);
+    }
     fn film_set_gain_db(&mut self, db: f64) {
         self.0.borrow_mut().film_gain_db = Some(db);
     }
@@ -336,6 +348,7 @@ impl Media for FakeMedia {
         if !fake.inputs.iter().any(|input| input.name == device) {
             return Err(format!("no input device named {device:?}"));
         }
+        fake.captures += 1;
         fake.capture_input = Some((device.to_owned(), channel));
         fake.sink = Some(sink);
         fake.sent = 0;
@@ -352,6 +365,9 @@ impl Media for FakeMedia {
         // On the device the film was last set to, as the real media: it is
         // not looked up again. A new player: not failed.
         let mut fake = self.0.borrow_mut();
+        if let Some(err) = fake.take_open_error.clone() {
+            return Err(err);
+        }
         fake.take_failed = None;
         let output = fake.film_output.clone();
         fake.opened_takes.push(path.to_owned());

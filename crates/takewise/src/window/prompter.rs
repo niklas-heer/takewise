@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 use takewise_core::{Cue, pace_fill};
 
+use super::compose::NO_LINES;
 use super::{colors, meter};
 
 /// Rows of the current line shown at full size.
@@ -151,6 +152,9 @@ pub struct Prompter<'a> {
     pub blocked: Option<&'a str>,
     pub message: Option<&'a str>,
     pub editor: Option<&'a Entity<InputState>>,
+    /// Where the line being written in `editor` starts, when it is a new
+    /// one (W).
+    pub new_line_at: Option<f64>,
     /// How many rows the current line is scrolled.
     pub scroll_rows: f32,
 }
@@ -168,6 +172,14 @@ pub fn timecode(secs: f64) -> String {
     )
 }
 
+/// What stands above the field while a new line is written (W).
+pub fn new_line_label(start: f64) -> String {
+    format!(
+        "New line at {} · Enter saves · Esc cancels",
+        timecode(start)
+    )
+}
+
 /// The byte index after the first `chars` characters of `text`.
 fn byte_index(text: &str, chars: usize) -> usize {
     text.char_indices()
@@ -178,8 +190,10 @@ fn byte_index(text: &str, chars: usize) -> usize {
 fn bar(fraction: f64, width: f32, color: u32) -> AnyElement {
     #[allow(clippy::cast_possible_truncation)]
     let fill = fraction.clamp(0.0, 1.0) as f32;
-    div()
-        .w(px(width))
+    let mut bar = div();
+    // In a narrow window this bar gives way before anything beside it.
+    bar.style().flex_shrink = Some(400.);
+    bar.w(px(width))
         .h(px(8.))
         .rounded(px(4.))
         .bg(rgb(colors::SELECTED))
@@ -214,6 +228,7 @@ impl Prompter<'_> {
             .text_color(rgb(colors::DIM))
             .child(
                 div()
+                    .flex_none()
                     .text_color(rgb(if self.recording {
                         colors::RECORD
                     } else {
@@ -223,7 +238,7 @@ impl Prompter<'_> {
             )
             .when_some(slot, |el, (span, progress)| {
                 el.child(bar(progress, 260., colors::ACCENT))
-                    .child(format!("slot {span:.1} s"))
+                    .child(div().flex_none().child(format!("slot {span:.1} s")))
             })
             .child(div().flex_1())
             .child(meter::main_meter(
@@ -232,6 +247,29 @@ impl Prompter<'_> {
                 self.near_clip,
             ))
             .into_any_element()
+    }
+
+    /// Why nothing can be recorded. A script without lines is where a
+    /// project begins, so that is said as the next step, and not at all
+    /// once the first line is being written.
+    fn blocked_note(&self, why: &str) -> Option<gpui_kit::Div> {
+        let note = div()
+            .px(px(12.))
+            .py(px(8.))
+            .rounded(px(6.))
+            .text_size(px(15.));
+        if why != NO_LINES {
+            return Some(
+                note.bg(rgb(0x003a_1517))
+                    .text_color(rgb(colors::RECORD))
+                    .child(format!("Recording is off. {why}")),
+            );
+        }
+        self.new_line_at.is_none().then(|| {
+            note.bg(rgb(colors::SELECTED))
+                .text_color(rgb(colors::TEXT))
+                .child(why.to_owned())
+        })
     }
 
     /// The prompter, and the layout of the current line's text (read on
@@ -244,14 +282,25 @@ impl Prompter<'_> {
         let mut layout = None;
 
         let current = if let Some(editor) = self.editor {
-            div()
+            let field = div()
                 .px(px(8.))
                 .py(px(6.))
                 .rounded(px(6.))
                 .border_1()
                 .border_color(rgb(colors::ACCENT))
                 .text_size(px(30.))
-                .child(Input::new(editor))
+                .child(Input::new(editor));
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .children(self.new_line_at.map(|start| {
+                    div()
+                        .text_size(px(15.))
+                        .text_color(rgb(colors::ACCENT))
+                        .child(new_line_label(start))
+                }))
+                .child(field)
                 .into_any_element()
         } else {
             let styled = StyledText::new(text).with_highlights([(
@@ -287,18 +336,7 @@ impl Prompter<'_> {
             .py(px(18.))
             .min_h(px(250.))
             .child(status)
-            .when_some(self.blocked, |el, blocked| {
-                el.child(
-                    div()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .rounded(px(6.))
-                        .bg(rgb(0x003a_1517))
-                        .text_color(rgb(colors::RECORD))
-                        .text_size(px(15.))
-                        .child(format!("Recording is off. {blocked}")),
-                )
-            })
+            .children(self.blocked.and_then(|why| self.blocked_note(why)))
             .child(with_passed(current, self.passed))
             .children(pronunciations(&self.pronounce))
             .when_some(self.note, |el, note| {

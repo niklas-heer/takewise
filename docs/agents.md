@@ -9,7 +9,7 @@ This guide walks one project through the whole loop. A test (`crates/takewise/te
 - Add `--json` to any command: it prints one JSON object, `{"ok":true,"data":…}` or `{"ok":false,"error":{"code":…,"message":…},"data":…}`.
 - Exit codes: 0 success, 1 a finding (`data` says what: an export that refuses, `status --strict` with open lines, a failed `doctor` check), 2 a usage or setup error (`error.code` says which, such as `missing-model` or `script-changed`).
 - Never edit `takes.jsonl` or anything under `takes/`. Takes are only ever added; choices and judgments are new events written by `choose` and `judge`. If you read `takes.jsonl` yourself, open it anew each time instead of following an open file: `choose --passage` replaces the file with a longer copy (every earlier byte kept), which a file held open does not show.
-- Write `script.toml` freely before recording. Once takes exist, change one field at a time with `takewise script set … --expect <script_version>`, so an edit made against a script the narrator changed meanwhile is refused instead of lost.
+- Write `script.toml` freely before recording. Once takes exist, or while the narrator has the window open, add a line with `takewise script add` and change one field at a time with `takewise script set`, both with `--expect <script_version>`, so an edit made against a script the narrator changed meanwhile is refused instead of lost.
 - Flag, don't decide: checks and judgments rank takes; only `choose` (yours or the narrator's) picks one.
 - Work through the `takewise` command, never the app's windows: `takewise record <dir>` opens the recording window for the narrator.
 
@@ -28,7 +28,7 @@ takewise doctor --json
 takewise init promo.takewise --film renders/promo.mp4 --json
 ```
 
-`init` measures the film with `ffprobe` and writes `project.toml` and an empty `script.toml`. To time the lines you need your own view of the cut: Takewise doesn't show you the film, so pull frames with `ffmpeg` (for example one every second, or at scene changes) or read the editor's timeline with your own tools. Rough starts are fine; the narrator can move a line's start with M while the film plays (during a take or P). Write the lines: an `id` (lowercase letters, digits and `-`, unique), the `start` in seconds of film time, an optional `end` (otherwise the slot runs to the next line's start or the film's end), the `text` and an optional `note` for the narrator.
+`init` measures the film with `ffprobe` and writes `project.toml` and an empty `script.toml`. To time the lines you need your own view of the cut: Takewise doesn't show you the film, so pull frames with `ffmpeg` (for example one every second, or at scene changes) or read the editor's timeline with your own tools. Rough starts are fine; the narrator can move a line's start with M while the film plays (during a take, P or F), and can write lines in the window too (F and W). Write the lines: an `id` (lowercase letters, digits and `-`, unique), the `start` in seconds of film time, an optional `end` (otherwise the slot runs to the next line's start or the film's end), the `text` and an optional `note` for the narrator.
 
 <!-- file: promo.takewise/script.toml -->
 ```toml
@@ -37,13 +37,23 @@ id = "hook"
 start = 2.0
 text = "Hello there."
 note = "warm, unhurried"
-
-[[line]]
-id = "close"
-start = 6.0
-end = 9.5
-text = "See you at the reunion."
 ```
+
+You can write every line in the file, or add one at a time. `script add` puts the line in its place in start order and keeps the comments:
+
+```sh
+takewise script add promo.takewise --id close --start 6.0 --end 9.5 --text "See you at the reunion." --json
+```
+
+<!-- output of: takewise script add promo.takewise --id close --start 6.0 --end 9.5 --text "See you at the reunion." --json -->
+```json
+{
+  "ok": true,
+  "data": { "line": "close", "script_version": "4f1c…", "overlaps": [] }
+}
+```
+
+Without `--id`, the id is made from the first words of the text; read it from `line`. `overlaps` names the lines whose slots the new one overlaps: the line is added all the same, and you decide which `start` or `end` to change. An id that takes were recorded under is refused (`line-has-takes`).
 
 ```sh
 takewise status promo.takewise --json
@@ -113,7 +123,7 @@ takewise check promo.takewise --json
         "speech": [2.0, 3.0],
         "overrun_s": -3.0,
         "peak_dbfs": -6.4,
-        "checker": "takewise 0.4.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
+        "checker": "takewise 0.5.0 whisper ggml-large-v3-turbo.bin pre=hp60+norm rules=2"
       },
       {
         "line": "close",

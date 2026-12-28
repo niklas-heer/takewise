@@ -250,7 +250,7 @@ impl RecordingWindow {
             if !self.film.set_aside {
                 self.lose_film(reason, now);
             }
-        } else if self.recorder.is_playing()
+        } else if self.recorder.is_playing_take()
             && let Some(reason) = self.media.take_failure()
         {
             self.recorder.stop_playback(&mut *self.media);
